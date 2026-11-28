@@ -58,6 +58,27 @@
         ["schema_version", "2", "managed"]
       ]
     },
+    "Dashboard": {
+      "first": true,
+      "columns": [{"name": "Item"}, {"name": "Value"}],
+      "rows": [
+        ["Run status", "idle | running since <time> | stopped: <reason>"],
+        ["Now making", "<ID> - <Title>"],
+        ["Current step", "<step> (step n of 10)"],
+        ["Progress", "<render shots done>/<total> - about <eta> min left"],
+        ["Queue (next)", "<ID>, <ID>, ... in the order they will be made"],
+        ["Waiting for next run", "<IDs that did not fit in this run's time>"],
+        ["Counts", "NEW n | RUNNING n | DONE n | ERROR n | FAILED n | SKIP n"],
+        ["Needs you", "<FAILED rows and what to fix>, or 'nothing'"],
+        ["Recent problems", "<last 5: time - ID - step - error - what was done>"],
+        ["Last run", "<copy of Settings.last_run>"],
+        ["Next scheduled runs", "06:00 and 18:00 (<timezone>)"],
+        ["AI33 credits", "<balance at the last preflight>"],
+        ["Skill version", "<short sha> (auto-update on/off)"],
+        ["Updated", "<ISO time>"]
+      ],
+      "note": "Muse rewrites column B (keep column A) at the start of a run, at every step change, and at the end. The second column of 'rows' is the format to fill."
+    },
     "Styles": {"columns": [{"name": "Name"}, {"name": "Label"}, {"name": "Description"}]},
     "Log": {"columns": [{"name": "Time"}, {"name": "ID"}, {"name": "Title"}, {"name": "Step"}, {"name": "Result"}, {"name": "Message"}]}
   },

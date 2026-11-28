@@ -35,6 +35,8 @@ from common import ASSETS_DIR, StepError, download, http, load_style, log, main_
 MIN_W = 1280
 ALLOWED_WIKI = re.compile(r"^(public domain|pd\b|pd-|cc0|cc[ -]by(?:[ -]sa)?[ -]?\d|cc[ -]by(?:[ -]sa)?$)", re.I)
 CACHE = {}
+DISABLED = {}          # source -> time it may be used again (after a rate limit)
+SK = {"tries": 2, "fail_fast_429": True}
 
 
 def key_words(q):
@@ -49,7 +51,7 @@ def s_pexels(q, want_video):
     res = []
     if want_video:
         d = http("https://api.pexels.com/videos/search?" + urllib.parse.urlencode(
-            {"query": q, "orientation": "landscape", "per_page": 12}), "fetch", auth="custom.pexels")
+            {"query": q, "orientation": "landscape", "per_page": 12}), "fetch", **SK, auth="custom.pexels")
         for v in d.get("videos", []):
             files = [f for f in v.get("video_files", []) if f.get("width") and MIN_W <= f["width"] <= 2560
                      and f.get("file_type") == "video/mp4"]
@@ -59,8 +61,10 @@ def s_pexels(q, want_video):
             res.append({"id": f"pexels-v{v['id']}", "kind": "video", "url": f["link"], "thumb": v.get("image"),
                         "page": v.get("url"), "author": (v.get("user") or {}).get("name", ""), "license": "Pexels License",
                         "w": f["width"], "h": f["height"], "dur": v.get("duration", 0), "title": ""})
+    if want_video:
+        return res
     d = http("https://api.pexels.com/v1/search?" + urllib.parse.urlencode(
-        {"query": q, "orientation": "landscape", "per_page": 12}), "fetch", auth="custom.pexels")
+        {"query": q, "orientation": "landscape", "per_page": 12}), "fetch", **SK, auth="custom.pexels")
     for p in d.get("photos", []):
         if p.get("width", 0) >= MIN_W:
             res.append({"id": f"pexels-p{p['id']}", "kind": "image", "url": p["src"].get("large2x") or p["src"]["original"],
@@ -75,7 +79,7 @@ def s_pixabay(q, want_video):
     res = []
     if want_video:
         d = http("https://pixabay.com/api/videos/?" + urllib.parse.urlencode(
-            {"q": q[:100], "per_page": 12, "safesearch": "true"}), "fetch", auth="custom.pixabay")
+            {"q": q[:100], "per_page": 12, "safesearch": "true"}), "fetch", **SK, auth="custom.pixabay")
         for h in d.get("hits", []):
             v = h.get("videos", {})
             f = next((v[k] for k in ("large", "medium") if v.get(k, {}).get("url") and v[k].get("width", 0) >= MIN_W), None)
@@ -84,9 +88,11 @@ def s_pixabay(q, want_video):
                 res.append({"id": f"pixabay-v{h['id']}", "kind": "video", "url": f["url"], "thumb": thumb, "page": h.get("pageURL"),
                             "author": h.get("user", ""), "license": "Pixabay Content License",
                             "w": f["width"], "h": f["height"], "dur": h.get("duration", 0), "title": h.get("tags", "")})
+    if want_video:
+        return res
     d = http("https://pixabay.com/api/?" + urllib.parse.urlencode(
         {"q": q[:100], "per_page": 12, "image_type": "photo", "orientation": "horizontal", "safesearch": "true"}),
-        "fetch", auth="custom.pixabay")
+        "fetch", **SK, auth="custom.pixabay")
     for h in d.get("hits", []):
         if h.get("imageWidth", 0) >= MIN_W and h.get("largeImageURL"):
             res.append({"id": f"pixabay-p{h['id']}", "kind": "image", "url": h["largeImageURL"], "thumb": h.get("webformatURL"),
@@ -96,10 +102,12 @@ def s_pixabay(q, want_video):
 
 
 def s_wikimedia(q, want_video):
+    if want_video:
+        return []   # stills only
     d = http("https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode({
         "action": "query", "format": "json", "generator": "search", "gsrsearch": q + " filetype:bitmap",
         "gsrnamespace": 6, "gsrlimit": 20, "prop": "imageinfo",
-        "iiprop": "url|size|mime|extmetadata", "iiurlwidth": 1920}), "fetch")
+        "iiprop": "url|size|mime|extmetadata", "iiurlwidth": 1920}), "fetch", **SK)
     res = []
     for p in (d.get("query") or {}).get("pages", {}).values():
         ii = (p.get("imageinfo") or [{}])[0]
@@ -127,7 +135,7 @@ def s_archive(q, want_video):
         return []
     d = http("https://archive.org/advancedsearch.php?" + urllib.parse.urlencode({
         "q": f"title:({q}) AND mediatype:(movies) AND licenseurl:(*publicdomain*)",
-        "fl[]": ["identifier", "title", "licenseurl"], "rows": 10, "output": "json"}, doseq=True), "fetch")
+        "fl[]": ["identifier", "title", "licenseurl"], "rows": 10, "output": "json"}, doseq=True), "fetch", **SK)
     res = []
     for doc in (d.get("response") or {}).get("docs", []):
         title = str(doc.get("title", "")).lower()
@@ -154,7 +162,7 @@ def s_archive(q, want_video):
 
 def s_nasa(q, want_video):
     d = http("https://images-api.nasa.gov/search?" + urllib.parse.urlencode(
-        {"q": q, "media_type": "video,image" if want_video else "image", "page_size": 15}), "fetch")
+        {"q": q, "media_type": "video" if want_video else "image", "page_size": 15}), "fetch", **SK)
     res = []
     key = key_words(q)
     for it in (d.get("collection") or {}).get("items", []):
@@ -183,10 +191,16 @@ def search(src, q, want_video):
         return []
     key = (src, q.lower().strip(), want_video)
     if key not in CACHE:
+        if DISABLED.get(src, 0) > time.time():
+            return []          # resting after a rate limit; other sources carry on
         try:
             CACHE[key] = SOURCES[src](q, want_video)
         except StepError as e:
             log(f"{src} search '{q}' failed: {e.msg}")
+            if "HTTP 429" in e.msg:
+                DISABLED[src] = time.time() + 1200
+                log(f"{src} rate limit reached: skipping it for 20 minutes")
+                return []      # not cached: it can be searched again later
             CACHE[key] = []
         time.sleep(0.3)
     return CACHE[key]

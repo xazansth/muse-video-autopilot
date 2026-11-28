@@ -24,6 +24,7 @@ There are no questions during a run. Every step is checked, failures go into the
 | `true_crime_mystery` | Letterboxed, dark and cold, glitch and flash cuts, typewriter case labels, red evidence stamps, word-by-word captions |
 | `explainer_facts` | Bright and fast, video-first, whip pans and zoom punches, big counters and keywords, punchy uppercase captions |
 | `business_biography` | Clean and confident, whip and fade cuts, navy lower thirds, counting money figures, timeline date stamps |
+| `world_documentary` | Modern cinematic documentary about places and cultures: real video first, cool cinematic grade, flares and whips, bold condensed titles, place stamps, counting stats |
 
 Each style is one JSON file in `muse_video_autopilot/styles/` (grade, motion, transition mix, text system, captions, sound map). Copy one and change it to make a new style. Push it here and every install picks it up on its next run.
 
@@ -41,6 +42,7 @@ Then add titles to the `Videos` tab. To start right away, say **"run video autop
 
 ## The sheet (short version)
 `Videos`: **Title** (required) · Script · Audio · Style · Minutes · Visuals · Music · SFX · Captions · Voice ID · Notes, then the columns Muse fills: Status, Step, Error, Video Link…
+`Dashboard`: what's being made now, its step and time left, the queue, counts, what needs you, recent problems.
 `Settings`: voice, defaults for every column, music folder, sound source, intro and chapter cards, footage ranking, limits, auto-update.
 The exact definition is [sheet_schema.json](muse_video_autopilot/references/sheet_schema.json), explained in [sheet-schema.md](muse_video_autopilot/references/sheet-schema.md). Older sheets are upgraded automatically: missing columns and settings are added, and nothing of yours is changed.
 

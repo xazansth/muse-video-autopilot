@@ -47,6 +47,9 @@ Every key, its default and its meaning are in `sheet_schema.json`. The main ones
 - **Upkeep:** `auto_update`
 - **Managed by Muse, don't edit:** `run_lock`, `last_run`, `render_speed`, `skill_version`, `schema_version`
 
+## Tab `Dashboard`: the status at a glance
+The first tab. Muse rewrites it at the start of a run, at every step and at the end: run status, the video being made now with its step and time left, the queue in order, rows waiting for the next run, counts per status, what needs you (FAILED rows and what to fix), the last 5 problems and what was done about each, last run, next scheduled runs, AI33 credits and skill version.
+
 ## Tab `Styles`: `Name | Label | Description`
 Refreshed from `styles/*.json` at Setup and after every update. It is the dropdown source for `Videos.Style`.
 

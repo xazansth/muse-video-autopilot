@@ -23,7 +23,7 @@ Reference files: read them when you reach their step.
 |---|---|
 | "set up video autopilot", first use, or no `sheet_id` in `$WORK/config.json` | **Setup** |
 | a scheduled task, "run video autopilot", "process my video sheet" | **Run** |
-| "video autopilot status" | **Status**: report counts per Status, rows in `ERROR`/`FAILED` with their Error, `last_run` and `skill_version`. Change nothing. |
+| "video autopilot status" | **Status**: read the Dashboard tab and the Videos rows, and report what's being made now, the queue, counts per Status, rows in `ERROR`/`FAILED` with their Error, `last_run` and `skill_version`. Change nothing. |
 | "redo V0007" | set that row's Status to `REDO`, then do a **Run** |
 | "update video autopilot" | **Update**: wait until `run_lock` is empty, run `update.py apply`, then do R1's migrate step. Report the result. |
 
@@ -62,14 +62,15 @@ Reference files: read them when you reach their step.
 3. **Auto-update** (when `auto_update` = `on`): `update.py check`. If `update` is true, run `update.py apply`. On `ok` → log `updated <from>→<to>` and re-read this SKILL.md before continuing (it may have changed). On failure, it has already rolled back: log the error and continue on the current version. Write `Settings.skill_version` = the installed sha.
 4. **Migrate the sheet** to `references/sheet_schema.json` by its `migrate` rule. If anything was added, log it.
 5. Read all four tabs and map columns by header name. Validate Settings: `voice_id` prefix, `default_style` exists, numbers are numbers. Bad values fall back to the defaults in sheet_schema.json, and each one is logged.
-6. `selftest.py`: if it fails, log the reason, clear the lock, and stop.
+6. `selftest.py`: if it fails, log the reason, write it to the Dashboard ("stopped: …"), clear the lock, and stop.
 7. If `sfx_source` = `ai33` and `$WORK/sfx_ai33/` has fewer than 12 sounds, run `ai33.py sfx-library` once.
+8. **Dashboard:** fill the `Dashboard` tab (format in sheet_schema.json): run status, queue, counts, what needs the user, recent problems, version, credits.
 
 ### R2. Pick rows
 Apply the status rules (sheet-schema.md). Give every picked row an `ID` if it has none. Go in sheet order. Start a row only if its estimated time (pipeline.md "Time") fits in what is left of this run and fewer than `max_videos_per_run` have been done. Other rows wait for the next run.
 
 ### R3. Per row: in this order, updating the row at every step
-Before each step: `Status`=`RUNNING`, `Step`=<step>, `Updated At`=now. After each step: one `Log` line. A step whose outputs already exist and are valid is skipped (a stopped row resumes). On `REDO`: delete `$WORK/jobs/<ID>/` and set `Attempts`=0 first.
+Before each step: `Status`=`RUNNING`, `Step`=<step>, `Updated At`=now, and the Dashboard's `Now making` / `Current step` / `Progress` (render progress from `state/render_progress.json`; update it about every 10 minutes during long renders). After each step: one `Log` line. A step whose outputs already exist and are valid is skipped (a stopped row resumes). On `REDO`: delete `$WORK/jobs/<ID>/` and set `Attempts`=0 first.
 
 Resolve per row (row value → Settings default): style, minutes, visuals, music, sfx, captions, voice. `captions`=`style` uses the style's `captions_default`.
 
@@ -92,6 +93,7 @@ Resolve per row (row value → Settings default): style, minutes, visuals, music
 
 ### R5. End
 - `Settings.last_run` = `<ISO time>: <n> done, <n> errors, <n> left`.
+- Dashboard: `Run status` = idle, final counts, queue for the next run, `Needs you`, `Recent problems` (each with what was done about it).
 - **Always** clear `run_lock`, even after an error.
 - If anything is `ERROR`/`FAILED`, an update was rolled back, or AI33 credits are low, send the user one short message. Otherwise send no message.
 

@@ -142,7 +142,7 @@ def probe(path):
 
 # ---------- http ----------
 
-def http(url, step, method="GET", headers=None, data=None, auth=None, timeout=60, tries=5, want="json"):
+def http(url, step, method="GET", headers=None, data=None, auth=None, timeout=60, tries=5, want="json", fail_fast_429=False):
     """HTTP with retries on 429/5xx/network errors (honours Retry-After).
     auth = connector name (e.g. "custom.ai33") -> the key is added by creds.py.
     want = "json" | "bytes" | "response"."""
@@ -165,9 +165,11 @@ def http(url, step, method="GET", headers=None, data=None, auth=None, timeout=60
         except urllib.error.HTTPError as e:
             body = e.read()[:600].decode("utf-8", "replace")
             last = f"HTTP {e.code} from {urllib.parse.urlsplit(url).netloc}: {body}"
+            if e.code == 429 and fail_fast_429:   # caller has other sources: don't sit out the limit here
+                raise StepError(step, last, retry=True)
             if e.code == 429 or e.code >= 500:
                 ra = e.headers.get("Retry-After")
-                wait = float(ra) if ra and ra.replace(".", "", 1).isdigit() else delay
+                wait = min(float(ra), 120.0) if ra and ra.replace(".", "", 1).isdigit() else delay
                 log(f"{last[:160]} - retry {attempt}/{tries} in {wait:.0f}s")
                 time.sleep(wait + random.uniform(0, 1.5))
                 delay = min(delay * 2, 120)
