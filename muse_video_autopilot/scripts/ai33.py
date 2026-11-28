@@ -191,10 +191,32 @@ def stt(a):
                 text = j.get("text") if isinstance(j, dict) else None
             except ValueError:
                 text = "\n".join(l for l in raw.splitlines() if l.strip() and not l.strip().isdigit() and "-->" not in l)
-    if not text or len(text.split()) < 20:
-        raise StepError("stt", "speech-to-text returned no usable text (see state/ai33_stt_task.json)", retry=False)
-    (job / "script.txt").write_text(text.strip() + "\n", encoding="utf-8")
-    return {"script": str(job / "script.txt"), "words": len(text.split()), "duration": round(p["duration"], 2)}
+    # timings, so on-screen text lands on the spoken word with the user's own audio too
+    timing = None
+    for key, name in (("srt_url", "transcript.srt"), ("json_url", "transcript.json")):
+        if md.get(key) and not timing:
+            try:
+                download(md[key], job / name, "stt")
+                timing = name
+            except StepError as e:
+                log(f"stt {key} download failed: {e.msg}")
+    if not timing:
+        for holder in (md, task):
+            for key in ("words", "segments", "chunks", "alignment"):
+                if isinstance(holder.get(key), list) and holder[key] and isinstance(holder[key][0], dict):
+                    write_json(job / "transcript.json", {"segments" if key == "segments" else "words": holder[key]})
+                    timing = "transcript.json"
+                    break
+            if timing:
+                break
+    keep = a.keep_script and (job / "script.txt").exists()
+    if not keep:
+        if not text or len(text.split()) < 20:
+            raise StepError("stt", "speech-to-text returned no usable text (see state/ai33_stt_task.json)", retry=False)
+        (job / "script.txt").write_text(text.strip() + "\n", encoding="utf-8")
+    return {"script": str(job / "script.txt"), "kept_user_script": bool(keep),
+            "words": len((job / "script.txt").read_text(encoding="utf-8").split()), "duration": round(p["duration"], 2),
+            "timing": timing or "none (scenes will be timed by word count)", "stt_fields": sorted(md.keys())}
 
 
 def image(a):
@@ -289,6 +311,7 @@ def cli():
     x = sp.add_parser("tts"); x.add_argument("--job", required=True); x.add_argument("--voice", required=True)
     x.add_argument("--speed", type=float, default=1.0)
     x = sp.add_parser("stt"); x.add_argument("--job", required=True)
+    x.add_argument("--keep-script", action="store_true", help="the user gave the script: only get timings, keep script.txt")
     x = sp.add_parser("image"); x.add_argument("--job", required=True); x.add_argument("--prompt", required=True)
     x.add_argument("--out", required=True)
     x = sp.add_parser("music"); x.add_argument("--job", required=True); x.add_argument("--prompt", required=True)

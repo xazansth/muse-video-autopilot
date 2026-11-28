@@ -101,10 +101,17 @@ def parse_json_words(path):
     items = d.get("words") or d.get("segments") or d.get("alignment") if isinstance(d, dict) else d
     cues = []
     for it in items or []:
-        if not isinstance(it, dict) or "start" not in it:
+        if not isinstance(it, dict):
             continue
-        txt = it.get("word") or it.get("text") or ""
-        cues.append((float(it["start"]), float(it.get("end", it["start"])), max(1, len(words(txt)))))
+        st = next((it[k] for k in ("start", "start_time", "from", "begin") if k in it), None)
+        if st is None:
+            continue
+        en = next((it[k] for k in ("end", "end_time", "to", "stop") if k in it), st)
+        st, en = float(st), float(en)
+        if st > 10000:   # milliseconds
+            st, en = st / 1000, en / 1000
+        txt = it.get("word") or it.get("text") or it.get("value") or ""
+        cues.append((st, en, max(1, len(words(txt)))))
     return cues
 
 
