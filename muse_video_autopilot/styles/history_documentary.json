@@ -33,5 +33,6 @@
               "text_quote": ["paper", -15], "text_title": ["riser", -12], "text_chapter": ["hit_soft", -10]},
   "music": {"mood_prompt": "slow reflective orchestral documentary score, strings and piano, no vocals", "volume_db": -21},
   "ai_image_prompt": "Historically accurate, photorealistic archival-style photograph, natural light, no text, no logos:",
+  "layout_hint": "Layouts: frame for artefacts, documents and portraits (kicker = year or place); stat for dates and counts; quote for sourced words of the people; split for then/now; list for numbered episodes.",
   "planner_hint": "Prefer concrete historical nouns: the place, the person, the object, the era's artefacts. Add 'map', 'old photograph', 'engraving', 'ruins' where it fits. text_type: year/date for dates, place for locations, name for people (pop_sub = who they were), number for counts, fact for one striking claim, quote for a real sourced quote (pop_sub = who said it)."
 }

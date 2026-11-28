@@ -34,5 +34,6 @@
               "text_title": ["riser", -11], "text_chapter": ["hit", -12]},
   "music": {"mood_prompt": "dark ambient tension underscore, low drones, subtle pulse, mysterious, no vocals", "volume_db": -22},
   "ai_image_prompt": "Moody cinematic photograph, night, low key lighting, film noir atmosphere, no faces in focus, no text:",
+  "layout_hint": "Layouts: frame for evidence and places (kicker = 'EXHIBIT' or a date); bullets for timelines of a night and open questions; stat for times and distances; quote only for sourced statements. No victims' faces in frames.",
   "planner_hint": "Use atmosphere and objects, not real victims' faces: empty streets at night, police tape, old house, forest path, documents, phone, car headlights, courtroom. text_type: date for when, place for where, name for people (pop_sub = role, e.g. 'Lead detective'), number for counts, fact for the key revelation, keyword for short case labels like 'MISSING'."
 }

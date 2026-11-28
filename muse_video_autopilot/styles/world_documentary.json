@@ -34,5 +34,6 @@
               "text_title": ["riser", -11], "text_chapter": ["hit_soft", -10]},
   "music": {"mood_prompt": "modern cinematic documentary score, curious and warm, soft piano, strings and light percussion, no vocals", "volume_db": -21},
   "ai_image_prompt": "Photorealistic documentary photograph, natural light, real everyday life, no text, no logos:",
+  "layout_hint": "Layouts: list for each invention or idea in a listicle (n in order); frame for the object or place shown closely (kicker = place); stat for every striking figure; split for comparisons between countries or then/now; bullets for kits, steps and habits; quote for sourced people.",
   "planner_hint": "Show the real thing being described: the place (city street in snow, rural house in winter), the object (heater, insulated window, battery, futon, thermal bottle), the people doing it (from behind or at a distance), the weather. Prefer video. Name places and objects precisely ('Tokyo street heavy snow', 'Japanese kotatsu table'). text_type: place for cities/regions, number for every figure, name for people or organisations (pop_sub = role), fact for the key claim of a section, keyword for the invention's name. Chapters every 3-5 minutes, one per invention or big idea."
 }

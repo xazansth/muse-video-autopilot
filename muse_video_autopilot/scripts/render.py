@@ -81,13 +81,13 @@ def prep_image(src, out):
 
 # ---------- transitions ----------
 
-def pick_transitions(shots, style):
+def pick_transitions(shots, style, seed=0):
     tr = style["transitions"]
     out = []
     prev = None
     for i in range(len(shots) - 1):
         pool = tr["scene"] if shots[i + 1]["scene_start"] else tr["shot"]
-        rnd = random.Random(1000 + i)
+        rnd = random.Random(seed * 7919 + 1000 + i)
         names = [n for n, w in pool for _ in range(int(w))]
         t = rnd.choice(names) if names else "cut"
         if t == prev and t in STRONG and len(set(names)) > 1:
@@ -122,8 +122,11 @@ def keyword_items(tl, style, captions_on):
     for sc in tl["scenes"]:
         if not sc.get("pop_text"):
             continue
+        lay_end = sc["shots"][0]["end"] if sc.get("layout", "full") != "full" else sc["start"]
+        start = max(sc.get("pop_t", sc["start"] + 0.25), lay_end + 0.15)
+        if start > sc["end"] - 1.2:
+            continue   # the layout card already says it
         kind = kmap.get(sc.get("text_type") or "keyword", kmap.get("keyword", "pop"))
-        start = sc["start"] + 0.25
         dur = min(style["gfx"].get("show_s", 2.8) + (1.2 if kind == "quote" else 0), max(1.2, sc["end"] - start - 0.1))
         it = {"kind": kind, "text": sc["pop_text"], "sub": sc.get("pop_sub", ""), "start": start, "dur": dur}
         eff = (style["gfx"].get("positions", {}).get(kind) or gfx.DEFAULT_POS.get(kind)
@@ -131,6 +134,37 @@ def keyword_items(tl, style, captions_on):
         if pos_shift and eff in ("lower_left", "lower_center", "bottom"):
             it["position"] = "mid_left" if kind in ("lower_third", "typewriter", "date_stamp") else "upper_center"
         items.append(it)
+    return items
+
+
+def layout_items(tl):
+    """the card each layout scene opens with (v3 story engine)"""
+    items, side = [], 0
+    for sc in tl["scenes"]:
+        lay = sc.get("layout", "full")
+        if lay == "full":
+            continue
+        sh = sc["shots"][0]
+        c = sc.get("card") or {}
+        start = sh["start"] + 0.15
+        dur = max(1.0, sh["end"] - start - 0.1)
+        base = {"start": start, "dur": dur, "scene": sc["id"]}
+        if lay == "stat":
+            items.append({**base, "kind": "stat", "text": str(c["value"]), "sub": c.get("label", "")})
+        elif lay == "list":
+            items.append({**base, "kind": "list_item", "text": c["title"], "number": c.get("n", 1), "sub": c.get("sub", "")})
+        elif lay == "bullets":
+            times = [max(0.4, t - start) for t in c.get("times", [])] or None
+            items.append({**base, "kind": "bullets", "text": c.get("title", ""), "points": c["points"], "times": times})
+        elif lay == "quote":
+            items.append({**base, "kind": "quote", "text": c["text"], "sub": c.get("who", ""), "position": "center", "scale": 1.55})
+        elif lay == "frame" and (c.get("title") or c.get("kicker")):
+            items.append({**base, "kind": "panel", "text": c.get("title", ""), "kicker": c.get("kicker", ""),
+                          "sub": c.get("sub", ""), "side": "right" if side % 2 == 0 else "left"})
+        elif lay == "split" and (c.get("left") or c.get("right")):
+            items.append({**base, "kind": "split_labels", "left": c.get("left", ""), "right": c.get("right", "")})
+        if lay == "frame":
+            side += 1
     return items
 
 
@@ -276,13 +310,83 @@ def mix_audio(job, style, music, sfx_wav, music_db=None):
 
 # ---------- one shot ----------
 
-def shot_graph(s, src, info, style, tin, tout, overlays):
-    """-> (input args, filter_complex). s: {frames, k, punch}. overlays: [(list, x, y, offset, scale_leak)]"""
+def video_input(src, info, D):
+    """input args + a speed filter: a clip shorter than the shot is slowed (up to 2x) and then
+    held, never looped (found live: loops read as the same footage twice)."""
+    start = 0.5 if info["duration"] > D + 1.5 else 0
+    avail = max(0.1, info["duration"] - start)
+    slow = ""
+    if avail < D:
+        f = min(D / avail, 2.0)
+        slow = f",setpts={f:.4f}*PTS,tpad=stop_mode=clone:stop_duration={D:.3f}"
+    return ["-ss", str(start), "-i", str(src)], slow
+
+
+def layout_graph(s, layout, srcs, style, tin, tout):
+    """picture treatment for a layout shot -> (inputs, filter chain ending in [b0])"""
+    N = s["frames"]
+    D = N / FPS
+    inputs, labels = [], []
+    for idx, (src, info) in enumerate(srcs):
+        if info["is_image"]:
+            inputs += ["-loop", "1", "-framerate", str(FPS), "-t", f"{D + 0.2:.3f}", "-i", str(src)]
+            ch = f"[{idx}:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,fps={FPS}"
+            ch += f",zoompan=z='1+0.05*on/{N}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{H}:fps={FPS}"
+        else:
+            inp, slow = video_input(src, info, D)
+            inputs += inp
+            ch = f"[{idx}:v]fps={FPS}{slow},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1"
+        labels.append(ch)
+    look = ",".join(look_filters(style))
+    acc = style["gfx"].get("accent", "#FFFFFF").lstrip("#")
+    if layout == "split":
+        a = labels[0] + f",{look},crop={W // 2 - 6}:{H}:{W // 4 + 3}:0[l]"
+        b = (labels[1] if len(labels) > 1 else labels[0].replace("[0:v]", "[0:v]") + ",hflip") + f",{look},crop={W // 2 - 6}:{H}:{W // 4 + 3}:0[r]"
+        if len(labels) == 1:   # one picture only: mirror it (better than a black half)
+            fc = [labels[0] + f",{look},split=2[x1][x2]", f"[x1]crop={W // 2 - 6}:{H}:{W // 4 + 3}:0[l]",
+                  f"[x2]hflip,crop={W // 2 - 6}:{H}:{W // 4 + 3}:0[r]"]
+        else:
+            fc = [a, b]
+        fc.append(f"[l]pad={W // 2 + 6}:{H}:0:0:color=0x{acc}[lp];[lp][r]hstack=inputs=2" + ",".join([""] + fx_in(tin, style) + fx_out(tout, D, style)) + "[b0]")
+        return inputs, fc
+    if layout == "frame":
+        side = s.get("side", 0)
+        fw, fh = 1180, 664
+        x = 90 if side % 2 == 0 else W - fw - 90 - 16
+        y = (H - fh) // 2 - 8
+        fc = [labels[0] + f",{look},split=2[p1][p2]",
+              f"[p1]gblur=sigma=34,eq=brightness=-0.22:saturation=0.75,"
+              f"drawbox=x={x + 18}:y={y + 22}:w={fw + 16}:h={fh + 16}:color=black@0.45:t=fill[bg]",
+              f"[p2]scale={fw}:{fh},pad={fw + 16}:{fh + 16}:8:8:color=white[fg]",
+              f"[bg][fg]overlay={x}:{y}" + ",".join([""] + fx_in(tin, style) + fx_out(tout, D, style)) + "[b0]"]
+        return inputs, fc
+    # stat / list / bullets / quote: the picture stays, pushed back so the card reads
+    treat = {"stat": "gblur=sigma=16,eq=brightness=-0.20:saturation=0.6",
+             "quote": "gblur=sigma=20,eq=brightness=-0.22:saturation=0.5",
+             "list": "eq=brightness=-0.06",
+             "bullets": "eq=brightness=-0.05"}.get(layout, "null")
+    return inputs, [labels[0] + f",{look},{treat}" + ",".join([""] + fx_in(tin, style) + fx_out(tout, D, style)) + "[b0]"]
+
+
+def shot_graph(s, src, info, style, tin, tout, overlays, srcs=None):
+    """-> (input args, filter_complex). s: {frames, k, layout}. overlays: [(list, x, y, offset, scale_leak)]"""
     N = s["frames"]
     D = N / FPS
     mo = style["motion"]
     still = info["is_image"] or not info["duration"]
     punch = tin == "zoom_punch"
+    if s.get("layout", "full") != "full":
+        inp, fc = layout_graph(s, s["layout"], srcs or [(src, info)], style, tin, tout)
+        cur, n_in = "b0", len(srcs or [1])
+        for i, (lst, x, y, off, is_leak) in enumerate(overlays):
+            k = n_in + i
+            inp += ["-f", "concat", "-safe", "0", "-i", str(lst)]
+            sc = f",scale={W}:{H}" if is_leak else ""
+            fc.append(f"[{k}:v]format=rgba{sc},setpts=PTS-STARTPTS+({off:.4f})/TB[o{k}]")
+            fc.append(f"[{cur}][o{k}]overlay=x={x}:y={y}:eof_action=pass:format=auto[c{k}]")
+            cur = f"c{k}"
+        fc.append(f"[{cur}]format=yuv420p[v]")
+        return inp, ";".join(fc)
     if still:
         z = mo.get("zoom", 0.06)
         k = s["k"] % 5
@@ -300,17 +404,20 @@ def shot_graph(s, src, info, style, tin, tout, overlays):
         base = f"[0:v]zoompan=z='{zx}':x='{xx}':y='{yy}':d={N}:s={W}x{H}:fps={FPS},setsar=1"
         inp = ["-i", str(src)]
     else:
-        start = 0.5 if info["duration"] > D + 1.5 else 0
+        inp, slow = video_input(src, info, D)
         ar = info["width"] / max(1, info["height"])
         if ar < 1.5:   # vertical / square clip: blurred fill behind it
-            base = (f"[0:v]fps={FPS},split=2[va][vb];[va]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
+            base = (f"[0:v]fps={FPS}{slow},split=2[va][vb];[va]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
                     f"gblur=sigma=30,eq=brightness=-0.12[vbg];[vb]scale=-2:{H}[vfg];[vbg][vfg]overlay=(W-w)/2:0,setsar=1")
+        elif s["k"] % 3 == 1 and not punch:   # slow drift across a slightly larger frame: no two clips sit still alike
+            dx = 1 if (s["k"] // 3) % 2 == 0 else -1
+            base = (f"[0:v]fps={FPS}{slow},scale={int(W * 1.08)}:{int(H * 1.08)}:force_original_aspect_ratio=increase,"
+                    f"crop={W}:{H}:x='(iw-ow)*({0.5 - 0.5 * dx}+{dx}*t/{D:.3f})':y='(ih-oh)/2',setsar=1")
         else:
-            base = f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,fps={FPS}"
+            base = f"[0:v]fps={FPS}{slow},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1"
         if punch:
             base += (f",zoompan=z='1+0.16*pow(max(0,1-in/9),2)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
                      f":d=1:s={W}x{H}:fps={FPS}")
-        inp = ["-ss", str(start), "-stream_loop", "-1", "-i", str(src)]
     chain = [base] + look_filters(style) + fx_in(tin, style) + fx_out(tout, D, style)
     fc = [",".join(chain) + "[b0]"]
     cur = "b0"
@@ -348,7 +455,8 @@ def main(a):
             if sid not in media:
                 raise StepError("render", f"no media for shot {sid}: run fetch_media.py first", retry=False)
             f0, f1 = round(sh["start"] * FPS), round(sh["end"] * FPS)
-            shots.append({"sid": sid, "frames": f1 - f0, "k": k, "t0": f0 / FPS, "t1": f1 / FPS, "scene_start": j == 0})
+            shots.append({"sid": sid, "frames": f1 - f0, "k": k, "t0": f0 / FPS, "t1": f1 / FPS, "scene_start": j == 0,
+                          "layout": sh.get("layout", "full"), "side": sum(1 for x in shots if x.get("layout") == "frame")})
             k += 1
     total_frames = round(tl["duration"] * FPS)
     if abs(sum(s["frames"] for s in shots) - total_frames) > 2:
@@ -356,24 +464,38 @@ def main(a):
     if any(s["frames"] <= 0 for s in shots):
         raise StepError("render", "a shot has no frames: rebuild the timeline", retry=False)
 
-    trans = pick_transitions(shots, style)
+    seed = int(hashlib.md5(job.name.encode()).hexdigest()[:6], 16)   # each video its own pattern
+    trans = pick_transitions(shots, style, seed)
+    for i, s in enumerate(shots):   # strong transitions into / out of a held card distract: soften them
+        if s["layout"] != "full":
+            if i > 0 and trans[i - 1] in ("glitch", "flash"):
+                trans[i - 1] = "fade"
 
     # text + cards + captions. Cards (title, chapters) own the screen: keyword text waits until they end.
     cards = card_items(tl, style, a.title, a.intro == "on", a.chapters == "on")
+    lay_items = layout_items(tl) if captions != "none" else []
     items = []
     if captions != "none":
         scene_end = {round(sc["start"] + 0.25, 3): sc["end"] for sc in tl["scenes"]}
         for it in keyword_items(tl, style, captions in ("kinetic", "full")):
             end_scene = scene_end.get(round(it["start"], 3), it["start"] + it["dur"])
-            for c in cards:
+            for c in cards + lay_items:
                 if it["start"] < c["start"] + c["dur"] and it["start"] + it["dur"] > c["start"]:
                     it["start"] = c["start"] + c["dur"] + 0.15
             it["dur"] = min(it["dur"], end_scene - it["start"] - 0.1)
             if it["dur"] >= 1.2:
                 items.append(it)
+    # a chapter card on a layout shot would cover the layout card: the layout waits for the chapter
+    for li in lay_items:
+        for c in cards:
+            if li["start"] < c["start"] + c["dur"] and li["start"] + li["dur"] > c["start"]:
+                shift = c["start"] + c["dur"] + 0.1 - li["start"]
+                li["start"] += shift
+                li["dur"] -= shift
+    items += [li for li in lay_items if li["dur"] >= 1.5]
     items += cards
-    if captions in ("kinetic", "full"):   # captions pause while a title / chapter card is on screen
-        busy = [(c["start"], c["start"] + c["dur"]) for c in cards]
+    if captions in ("kinetic", "full"):   # captions pause while a full-screen card is on screen
+        busy = [(c["start"], c["start"] + c["dur"]) for c in cards + lay_items if c["kind"] not in ("panel", "split_labels")]
         words = [w for w in word_times(job, tl) if not any(s - 0.1 <= w[1] < e for s, e in busy)]
         items += caption_items(words, style, captions)
     rendered = []
@@ -420,7 +542,15 @@ def main(a):
         for r in rendered:
             if r["start"] < s["t1"] and r["start"] + r["dur"] > s["t0"]:
                 overlays.append((r["list"], r["x"], r["y"], r["start"] - s["t0"], False))
-        inp, fcg = shot_graph(s, src, info, style, tin, tout, overlays)
+        srcs = None
+        if s["layout"] != "full":
+            srcs = [(src, info)]
+            if s["layout"] == "split" and (s["sid"] + "b") in media:
+                src_b = (job / "media" / media[s["sid"] + "b"]["file"]).resolve()
+                info_b = probe(src_b)
+                info_b["is_image"] = info_b["is_image"] or not info_b["duration"]
+                srcs.append((src_b, info_b))
+        inp, fcg = shot_graph(s, src, info, style, tin, tout, overlays, srcs)
         seg = rdir / f"seg_{i:05d}.mp4"
         seg_list.append(seg)
         cmd = ["ffmpeg", "-y", "-v", "error", *inp, "-filter_complex", fcg, "-map", "[v]", "-frames:v", str(s["frames"]),
@@ -493,6 +623,7 @@ def main(a):
         counts[t] = counts.get(t, 0) + 1
     return {"video": str(final), "duration": round(p["duration"], 2), "size_mb": round(final.stat().st_size / 1e6, 1),
             "shots": len(shots), "transitions": counts, "text_items": sum(1 for it in items if it["kind"] != "caption"),
+            "layouts": {k: sum(1 for s in shots if s["layout"] == k) for k in sorted({s["layout"] for s in shots})},
             "caption_pages": sum(1 for it in items if it["kind"] == "caption"), "sfx_events": n_ev,
             "render_min": round((time.time() - t_start) / 60, 1)}
 

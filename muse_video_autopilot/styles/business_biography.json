@@ -33,5 +33,6 @@
               "text_quote": ["paper", -15], "text_title": ["riser", -12], "text_chapter": ["hit_soft", -11]},
   "music": {"mood_prompt": "modern inspiring corporate background music, soft piano and light percussion, no vocals", "volume_db": -21},
   "ai_image_prompt": "Professional editorial business photograph, natural light, modern office or city, no logos, no text:",
+  "layout_hint": "Layouts: stat for money, users and dates; frame for founders, products and headquarters (kicker = role or year); split for rivals or before/after; quote for sourced words; list for numbered lessons or moves.",
   "planner_hint": "Company HQs, city skylines, factories, products, offices, meetings, money, charts. Real logos or people only from Wikimedia. text_type: number for money and figures ('$4.2 billion'), year for timeline dates, name for people (pop_sub = role), place for cities, fact for the turning point."
 }

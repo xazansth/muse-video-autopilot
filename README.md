@@ -5,9 +5,10 @@ A skill for [Muse](https://muse.ai) that turns a Google Sheet into finished, pro
 Add a row with a **title**, or a title plus your **script** or your **voice-over**. Twice a day Muse picks up new rows and does the rest:
 1. Researches and writes the script (title-only rows)
 2. Voices it with **AI33** (your voice ID), with a transcript for timing
-3. Plans scenes and on-screen text, finds free-licence footage (Pexels, Pixabay, Wikimedia Commons, Internet Archive, NASA), and **looks at the candidates and picks the best**, or uses AI images/video if you choose
+3. Plans the edit **scene by scene like a documentary editor**: each scene gets a layout that fits what the narration does, and its own search for each shot. It finds footage from the sources you allow (Pexels, Pixabay, Wikimedia Commons, Internet Archive, NASA, **your own clips**, or AI33 images for gaps), **looks at the candidates and picks the best**, and never uses a clip twice
 4. Edits it in your chosen style:
-   - animated text: typed date stamps, lower thirds, counters that count up, highlights, quote cards
+   - scene layouts: full-screen **stats** that count up, **numbered list** cards, **bullet** lists that tick in as they're said, a **framed** picture with a text panel, **split screens** for comparisons, **quote** cards
+   - animated text that lands on the exact word being spoken: typed date stamps, lower thirds, counters, highlights
    - an intro title card and chapter cards
    - word-by-word captions
    - transitions: whip, zoom punch, flash, glitch, light leak, film burn, fade
@@ -41,7 +42,7 @@ Each style is one JSON file in `muse_video_autopilot/styles/` (grade, motion, tr
 Then add titles to the `Videos` tab. To start right away, say **"run video autopilot"**. To see progress, say **"video autopilot status"**. To update now, say **"update video autopilot"**.
 
 ## The sheet (short version)
-`Videos`: **Title** (required) · Script · Audio · Style · Minutes · Visuals · Music · SFX · Captions · Voice ID · Notes, then the columns Muse fills: Status, Step, Error, Video Link…
+`Videos`: **Title** (required) · Script · Audio · Style · Minutes · Visuals · Music · SFX · Captions · Voice ID · Notes · **Sources** (exactly where footage may come from, e.g. `pexels,pixabay,wikimedia,archive,nasa,own` for real footage only, or `own` for only your clips) · **Footage Links** (your own or licensed clips: Drive links or direct file links), then the columns Muse fills: Status, Step, Error, Video Link…
 `Dashboard`: what's being made now, its step and time left, the queue, counts, what needs you, recent problems.
 `Settings`: voice, defaults for every column, music folder, sound source, intro and chapter cards, footage ranking, limits, auto-update.
 The exact definition is [sheet_schema.json](muse_video_autopilot/references/sheet_schema.json), explained in [sheet-schema.md](muse_video_autopilot/references/sheet-schema.md). Older sheets are upgraded automatically: missing columns and settings are added, and nothing of yours is changed.
@@ -50,7 +51,7 @@ To redo a video, set its Status to `REDO`. To skip one, set it to `SKIP`.
 
 ## Good to know
 - **Render time:** Muse's computer has no GPU. The self-test measures the real speed, and each run only starts videos that fit in its time.
-- **Licences:** footage comes only from free-licence sources (never YouTube). `CREDITS.md` and `description.txt` list the credits for your YouTube description.
+- **Licences:** footage comes only from free-licence sources and the clips you give it. It never downloads from YouTube (YouTube's terms forbid it, and reposting other channels' clips is what YouTube's reused-content rules demonetise): to use a clip you own, upload it to Drive and put the link in Footage Links. `CREDITS.md` and `description.txt` list the credits for your YouTube description.
 - **Costs:** AI33 credits for voice (and for AI images, music or AI33 sound effects if you choose them). Pexels, Pixabay, Wikimedia, Internet Archive and NASA are free.
 
 ## Repo layout

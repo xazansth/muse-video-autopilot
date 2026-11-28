@@ -24,6 +24,11 @@ from common import StepError, load_style, main_wrap, probe, read_json, write_jso
 
 WPM = 150
 TEXT_TYPES = ("year", "date", "place", "name", "number", "keyword", "fact", "quote")
+# scene layouts (v3 "story engine"): how the scene is shown, not just what footage plays
+LAYOUTS = {"full": None, "frame": 8.0, "split": 7.0, "stat": 6.0, "list": 6.5, "bullets": 12.0, "quote": 9.0}
+CARD_KEYS = {"stat": ("value", "label"), "list": ("n", "title"), "bullets": ("points",), "quote": ("text",),
+             "frame": (), "split": (), "full": ()}
+MAX_PLAIN_S = 28.0   # longest stretch with no text, card or layout (found live: 34 text items in 16 min felt empty)
 BAD_PATTERNS = [
     (r"^\s{0,3}#{1,6}\s", "markdown heading"),
     (r"\*\*|__", "markdown bold"),
@@ -125,6 +130,29 @@ def time_points(job, total_words, duration):
     return [(0, 0.0), (total_words, duration)], "word_count"
 
 
+def phrase_index(ws, phrase):
+    """word offset of phrase inside ws (exact word run, case-insensitive) or None"""
+    p = words(phrase)
+    if not p:
+        return None
+    for i in range(len(ws) - len(p) + 1):
+        if ws[i:i + len(p)] == p:
+            return i
+    return None
+
+
+def anchor_offset(scene_text, s):
+    """where on-screen text should land: the 'at' phrase, else the pop_text / card words when
+    they are spoken, else the scene start. Text lands on the word, not 0.25 s into the scene."""
+    ws = words(scene_text)
+    for ph in (s.get("at"), s.get("pop_text"), (s.get("card") or {}).get("value"), (s.get("card") or {}).get("title")):
+        if ph:
+            i = phrase_index(ws, str(ph))
+            if i is not None:
+                return i
+    return 0
+
+
 def at(pts, w):
     for (w0, t0), (w1, t1) in zip(pts, pts[1:]):
         if w0 <= w <= w1:
@@ -169,6 +197,31 @@ def timeline(a):
             problems.append(f"scene {sid}: pop_sub longer than 48 chars")
         if s.get("chapter") and len(str(s["chapter"])) > 40:
             problems.append(f"scene {sid}: chapter title longer than 40 chars")
+        sq = s.get("shot_queries")
+        if sq is not None and (not isinstance(sq, list) or not all(isinstance(x, str) and x.strip() for x in sq)):
+            problems.append(f"scene {sid}: shot_queries must be a list of strings (one per shot)")
+        lay = s.get("layout") or "full"
+        if lay not in LAYOUTS:
+            problems.append(f"scene {sid}: layout must be one of {', '.join(LAYOUTS)}")
+        else:
+            card = s.get("card") or {}
+            if not isinstance(card, dict):
+                problems.append(f"scene {sid}: card must be an object")
+                card = {}
+            miss = [k for k in CARD_KEYS[lay] if not card.get(k)]
+            if miss:
+                problems.append(f"scene {sid}: layout {lay} needs card.{', card.'.join(miss)}")
+            if lay == "bullets" and not (isinstance(card.get("points"), list) and 2 <= len(card["points"]) <= 4
+                                         and all(len(str(x)) <= 48 for x in card["points"])):
+                problems.append(f"scene {sid}: bullets needs 2-4 points of at most 48 chars")
+            if lay == "stat" and (len(str(card.get("value", ""))) > 14 or len(str(card.get("label", ""))) > 40):
+                problems.append(f"scene {sid}: stat value max 14 chars, label max 40")
+            if lay == "list" and len(str(card.get("title", ""))) > 26:
+                problems.append(f"scene {sid}: list title max 26 chars")
+            if lay == "quote" and len(str(card.get("text", ""))) > 160:
+                problems.append(f"scene {sid}: quote max 160 chars")
+        if s.get("at") and not phrase_index(words(str(s.get("text", ""))), str(s["at"])) is not None:
+            problems.append(f"scene {sid}: at '{s['at']}' is not in the scene's text")
         plan_words += words(str(s.get("text", "")))
 
     # the scenes must be the script, in order (small wording slips allowed)
@@ -187,20 +240,57 @@ def timeline(a):
         end = dur if i == len(scenes) - 1 else at(pts, w + n)
         w += n
         d = max(0.0, end - start)
-        k = max(1, math.ceil(d / pace["max_shot_s"])) if d > 0 else 1
-        shots = [{"start": round(start + d * j / k, 3), "end": round(start + d * (j + 1) / k, 3)} for j in range(k)]
-        for sh in shots:
+        lay = s.get("layout") or "full"
+        pop_t = at(pts, w - n + anchor_offset(s["text"], s))
+        # a layout scene opens with one held shot (the card needs time to read); the rest is cut normally
+        hold = LAYOUTS[lay]
+
+        def split(a, b):
+            k = max(1, math.ceil((b - a) / pace["max_shot_s"])) if b > a else 1
+            return [a + (b - a) * j / k for j in range(k)]
+        if not hold:
+            cuts = split(start, end)
+        elif d > hold + pace.get("min_shot_s", 3):
+            cuts = [start] + split(start + hold, end)
+        else:
+            cuts = [start]           # the whole scene is the layout shot
+        cuts.append(end)
+        shots = [{"start": round(cuts[j], 3), "end": round(cuts[j + 1], 3)} for j in range(len(cuts) - 1)]
+        sq = s.get("shot_queries") or []
+        for j, sh in enumerate(shots):
             sh["dur"] = round(sh["end"] - sh["start"], 3)
-        n_shots += k
+            sh["layout"] = lay if j == 0 else "full"
+            # each shot searches its own subject first, so neighbours don't get the same clips
+            sh["queries"] = ([sq[j]] if j < len(sq) else []) + s["queries"][j % len(s["queries"]):] + s["queries"][:j % len(s["queries"])]
+        n_shots += len(shots)
         out.append({"id": s.get("id", i + 1), "start": round(start, 3), "end": round(end, 3), "dur": round(d, 3),
                     "text": s["text"], "queries": s["queries"], "pop_text": s.get("pop_text") or "",
                     "text_type": s.get("text_type") or ("keyword" if s.get("pop_text") else ""),
                     "pop_sub": s.get("pop_sub") or "", "chapter": s.get("chapter") or "",
-                    "visual": s.get("visual") or "", "shots": shots})
+                    "visual": s.get("visual") or "", "layout": lay, "card": s.get("card") or {},
+                    "pop_t": round(min(max(pop_t, start), end - 0.8), 3), "shots": shots})
+        card = out[-1]["card"]
+        if lay == "bullets" and isinstance(card.get("at"), list):   # each point appears when it is said
+            sw = words(s["text"])
+            card["times"] = [round(at(pts, w - n + phrase_index(sw, ph)), 3) if phrase_index(sw, str(ph)) is not None
+                             else None for ph in card["at"]]
+            if None in card["times"]:
+                raise StepError("plan_check", f"scene {out[-1]['id']}: a card.at phrase is not in the scene's text", retry=False)
 
     short = [o["id"] for o in out if o["dur"] < 1.2]
     if short:
         raise StepError("plan_check", f"scenes shorter than 1.2 s: {short[:10]} - merge them with a neighbour", retry=False)
+    # rhythm: no long stretch of plain footage with nothing on screen
+    marks = [0.0]
+    for o in out:
+        if o["pop_text"] or o["layout"] != "full" or o["chapter"]:
+            marks.append(o["pop_t"] if o["layout"] == "full" else o["start"])
+    marks.append(dur)
+    gaps = [(marks[k], marks[k + 1]) for k in range(len(marks) - 1) if marks[k + 1] - marks[k] > MAX_PLAIN_S]
+    if gaps and dur > 90:
+        where = ", ".join(f"{int(a // 60)}:{int(a % 60):02d}-{int(b // 60)}:{int(b % 60):02d}" for a, b in gaps[:8])
+        raise StepError("plan_check", f"{len(gaps)} stretches over {MAX_PLAIN_S:.0f} s with no text, card or layout ({where}): "
+                                      f"add pop_text or a layout to a scene in each", retry=False)
     avg = dur / n_shots
     write_json(job / "timeline.json", {"duration": dur, "timing_source": source, "style": a.style, "scenes": out})
     return {"scenes": len(out), "shots": n_shots, "avg_shot_s": round(avg, 2), "duration": round(dur, 2),

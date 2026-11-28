@@ -21,6 +21,8 @@ One Google Sheet controls everything. **`sheet_schema.json` is the exact definit
 | `Step`, `Attempts`, `Error` | Muse | Where it is or where it failed, how many tries, and the exact reason. |
 | `Script File`, `Video Link`, `Folder Link`, `Duration`, `Updated At` | Muse | Results. |
 | `Notes` | you | Extra instructions for this video (angle, facts to include, things to avoid). |
+| `Sources` | you | Exactly where footage may come from, a comma list: `pexels`, `pixabay`, `wikimedia`, `archive`, `nasa`, `own`, `ai33_image`. Examples: real footage only = `pexels,pixabay,wikimedia,archive,nasa,own`; only your clips = `own`; real + AI for gaps = `pexels,pixabay,wikimedia,ai33_image`. Blank means `default_sources`, then `Visuals`. With `ai33_image` in the list, a shot with no good real footage gets an AI33 picture instead of a weak clip. |
+| `Footage Links` | you | Your own or licensed clips for this video, one link per line: Google Drive files or folders, or direct links to files you have the rights to. Muse cuts them into pieces and uses the ones that fit first. YouTube links are skipped (YouTube's terms forbid downloading): upload the file to Drive instead. |
 
 ### The four input cases
 | Script | Audio | What happens |
@@ -39,7 +41,7 @@ One Google Sheet controls everything. **`sheet_schema.json` is the exact definit
 ## Tab `Settings`: `Key | Value | Help`
 Every key, its default and its meaning are in `sheet_schema.json`. The main ones:
 - **Voice:** `voice_id` (required), `voice_speed`
-- **Defaults per row:** `default_style`, `default_minutes`, `default_visuals`, `default_music`, `default_sfx`, `default_captions`
+- **Defaults per row:** `default_style`, `default_minutes`, `default_visuals`, `default_sources`, `default_music`, `default_sfx`, `default_captions`
 - **Sound:** `music_folder`, `music_volume_db`, `sfx_source` (`ai33` or `builtin`)
 - **Editing:** `intro_card`, `chapter_cards`, `footage_ranking`, `candidates_per_shot`
 - **Limits:** `max_videos_per_run`, `ai_images_max_per_video`

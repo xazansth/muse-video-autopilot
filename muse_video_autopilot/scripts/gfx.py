@@ -404,9 +404,10 @@ def k_counter(item, g, fr):
 
 def k_quote(item, g, fr):
     q = g.get("quote", {})
-    f = font(q.get("font", g["font"]), q.get("size", g["size"] * 0.72), q.get("weight", g.get("weight")))
-    fq = font(q.get("mark_font", g["font"]), q.get("size", g["size"] * 0.72) * 3.2, q.get("weight", g.get("weight")))
-    fs = font(q.get("sub_font", "Inter.ttf"), q.get("size", g["size"] * 0.72) * 0.62, q.get("sub_weight", "SemiBold"))
+    qs = q.get("size", g["size"] * 0.72) * item.get("scale", 1.0)
+    f = font(q.get("font", g["font"]), qs, q.get("weight", g.get("weight")))
+    fq = font(q.get("mark_font", g["font"]), qs * 3.2, q.get("weight", g.get("weight")))
+    fs = font(q.get("sub_font", "Inter.ttf"), qs * 0.62, q.get("sub_weight", "SemiBold"))
     lines = wrap(item["text"].strip('"“”'), f, W * 0.62)
     lh = text_size(f, "Hg")[1]
     sub_w = text_size(fs, "— " + item.get("sub", ""))[0] if item.get("sub") else 0
@@ -463,7 +464,8 @@ def k_card(item, g, fr, chapter=False):
         key = (dim, line, track, ta, sa, out)
 
         def make(dim=dim, line=line, track=track, ta=ta, sa=sa, out=out):
-            c = Image.new("RGBA", (W, H), rgba(tc.get("dim", "#000000"), tc.get("dim_alpha", 0.55) * dim * (1 - out)))
+            dim_a = tc.get("chapter_dim", 0.8) if chapter else tc.get("dim_alpha", 0.55)
+            c = Image.new("RGBA", (W, H), rgba(tc.get("dim", "#000000"), dim_a * dim * (1 - out)))
             d = ImageDraw.Draw(c)
             lh = text_size(f, "Hg")[1]
             block_h = lh * len(lines) + int(lh * 0.2) * (len(lines) - 1)
@@ -563,6 +565,254 @@ def k_caption(item, g, fr):
     return cw, ch, 40
 
 
+
+# ---------- v3 layout graphics (full frame, drawn over a treated picture) ----------
+
+def _lf(g, kind, size, weight=None):
+    """layout fonts: 'display' (the style's title face) or 'body' (Inter)"""
+    lt = g.get("layout", {})
+    if kind == "display":
+        return font(lt.get("display_font", g["font"]), size, weight or lt.get("display_weight") or g.get("weight"))
+    return font(lt.get("body_font", "Inter.ttf"), size, weight or "SemiBold")
+
+
+def _fade_layer(img, a):
+    if a >= 1:
+        return img
+    img = img.copy()
+    img.putalpha(img.split()[3].point(lambda v: int(v * a)))
+    return img
+
+
+def _gradient(w, h, color, a0, a1):
+    """an RGBA band fading left->right from alpha a0 to a1"""
+    r, g_, b, _ = rgba(color)
+    line = Image.new("L", (w, 1))
+    line.putdata([int(255 * (a0 + (a1 - a0) * i / max(1, w - 1))) for i in range(w)])
+    out = Image.new("RGBA", (w, h), (r, g_, b, 255))
+    out.putalpha(line.resize((w, h)))
+    return out
+
+
+def k_stat(item, g, fr):
+    """a figure owns the screen: the number counts up huge, its label rises under it"""
+    acc = g.get("accent", "#FFD400")
+    fv = _lf(g, "display", 250)
+    fl = _lf(g, "body", 54)
+    raw = str(item["text"])
+    m_ = NUM_RE.search(raw)
+    label = _style_text(g, item.get("sub", ""))
+    n = max(1, round(item["dur"] * FPS))
+    for i in range(n):
+        t = i / FPS
+        pin, pout = envelope(t, item["dur"], 0.5, 0.35)
+        txt = raw
+        if m_ and item.get("anim_in", True):
+            num = m_.group(1)
+            target = float(num.replace(",", ""))
+            dec = len(num.split(".")[1]) if "." in num else 0
+            v = target * ease_out_cubic(t / 1.3)
+            sv = f"{v:,.{dec}f}" if "," in num else f"{v:.{dec}f}"
+            txt = raw[:m_.start()] + sv + raw[m_.end():]
+        s = round(0.82 + 0.18 * ease_out_back(pin), 3)
+        la = round(ease_out_cubic((t - 0.45) / 0.5), 2)
+        bar = round(ease_out_cubic((t - 0.25) / 0.6), 2)
+        out = round(ease_in_cubic(pout), 2)
+        va = round(min(1.0, pin * 2), 2)
+        key = (txt, s, la, bar, out, va)
+
+        def make(txt=txt, s=s, la=la, bar=bar, out=out, va=va):
+            c = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            b = text_block([txt], fv, g.get("color", "#FFFFFF"))
+            b, _ = with_shadow(b, {"blur": 24, "offset": [0, 8], "alpha": 0.7})
+            if s != 1:
+                b = b.resize((int(b.width * s), int(b.height * s)), Image.LANCZOS)
+            c.alpha_composite(_fade_layer(b, va * (1 - out)), ((W - b.width) // 2, int(H * 0.40) - b.height // 2))
+            d = ImageDraw.Draw(c)
+            bw = int(260 * bar)
+            if bw:
+                d.rectangle([(W - bw) // 2, int(H * 0.585), (W + bw) // 2, int(H * 0.585) + 7], fill=rgba(acc, 1 - out))
+            if label and la > 0:
+                y = int(H * 0.625) + int(24 * (1 - la))
+                for ln in wrap(label, fl, W * 0.7, 3):
+                    lw, lh = text_size(fl, ln, 3)
+                    draw_text(d, ((W - lw) // 2, y), ln, fl, rgba("#FFFFFF", la * (1 - out)), 3)
+                    y += lh + 6
+            return c
+        fr.add(key, make)
+    return W, H, 0
+
+
+def k_list_item(item, g, fr):
+    """a numbered entry: big outlined number, the name sliding out beside an accent bar"""
+    acc = g.get("accent", "#FFD400")
+    fn = _lf(g, "display", 330)
+    ft = _lf(g, "display", 128)
+    fs = _lf(g, "body", 46, "Medium")
+    num = f"{int(item.get('number') or 1):02d}"
+    title = _style_text(g, item["text"])
+    sub = item.get("sub", "")
+    tl_ = wrap(title, ft, W * 0.56)
+    grad = _gradient(int(W * 0.72), H, "#000000", 0.78, 0.0)
+    n = max(1, round(item["dur"] * FPS))
+    for i in range(n):
+        t = i / FPS
+        pin, pout = envelope(t, item["dur"], 0.7, 0.35)
+        ga = round(ease_out_cubic(pin / 0.5), 2)
+        na = round(ease_out_cubic((t - 0.05) / 0.45), 2)
+        bar = round(ease_out_cubic((t - 0.2) / 0.4), 2)
+        ta = round(ease_out_cubic((t - 0.3) / 0.45), 2)
+        sa = round(ease_out_cubic((t - 0.6) / 0.4), 2)
+        out = round(ease_in_cubic(pout), 2)
+        key = (ga, na, bar, ta, sa, out)
+
+        def make(ga=ga, na=na, bar=bar, ta=ta, sa=sa, out=out):
+            c = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            c.alpha_composite(_fade_layer(grad, ga * (1 - out)))
+            d = ImageDraw.Draw(c)
+            nw, nh = text_size(fn, num)
+            nx = 110 - int(60 * (1 - na))
+            if na > 0:
+                d.text((nx, (H - nh) // 2 - 20), num, font=fn, fill=(0, 0, 0, 0), stroke_width=4,
+                       stroke_fill=rgba(acc, 0.95 * na * (1 - out)))
+            x0 = 110 + nw + 50
+            bh = int(300 * bar)
+            if bh:
+                d.rectangle([x0, H // 2 - bh // 2, x0 + 10, H // 2 + bh // 2], fill=rgba(acc, 1 - out))
+            lh = text_size(ft, "Hg")[1]
+            y = H // 2 - (lh * len(tl_)) // 2 - (30 if sub else 0)
+            for ln in tl_:
+                if ta > 0:
+                    draw_text(d, (x0 + 46 + int(70 * (1 - ta)), y), ln, ft, rgba("#FFFFFF", ta * (1 - out)))
+                y += lh
+            if sub and sa > 0:
+                draw_text(d, (x0 + 50, y + 14), sub, fs, rgba("#DDDDDD", sa * (1 - out)))
+            return c
+        fr.add(key, make)
+    return W, H, 0
+
+
+def k_bullets(item, g, fr):
+    """a panel of 2-4 points; each one ticks in when the narration reaches it (item['times'])"""
+    acc = g.get("accent", "#FFD400")
+    fk = _lf(g, "display", 64)
+    fp = _lf(g, "body", 50)
+    pts = [str(p) for p in item.get("points", [])][:4]
+    times = item.get("times") or [0.5 + k * max(0.8, (item["dur"] - 1.5) / max(1, len(pts))) for k in range(len(pts))]
+    head = _style_text(g, item.get("text", ""))
+    grad = _gradient(int(W * 0.62), H, "#000000", 0.82, 0.0)
+    wrapped = [wrap(p, fp, W * 0.42) for p in pts]
+    n = max(1, round(item["dur"] * FPS))
+    for i in range(n):
+        t = i / FPS
+        pin, pout = envelope(t, item["dur"], 0.5, 0.35)
+        ga = round(ease_out_cubic(pin), 2)
+        ha = round(ease_out_cubic((t - 0.1) / 0.4), 2)
+        pa = tuple(round(ease_out_cubic((t - tt) / 0.35), 2) for tt in times)
+        out = round(ease_in_cubic(pout), 2)
+        key = (ga, ha, pa, out)
+
+        def make(ga=ga, ha=ha, pa=pa, out=out):
+            c = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            c.alpha_composite(_fade_layer(grad, ga * (1 - out)))
+            d = ImageDraw.Draw(c)
+            lh = text_size(fp, "Hg")[1]
+            total = sum(len(w) for w in wrapped) * lh + 40 * len(wrapped) + (110 if head else 0)
+            y = (H - total) // 2
+            if head and ha > 0:
+                draw_text(d, (120, y), head, fk, rgba(acc, ha * (1 - out)), 2)
+            y += 110 if head else 0
+            for lines, a in zip(wrapped, pa):
+                if a > 0:
+                    dx = int(40 * (1 - a))
+                    d.rectangle([120 + dx, y + lh // 2 - 9, 138 + dx, y + lh // 2 + 9], fill=rgba(acc, a * (1 - out)))
+                    yy = y
+                    for ln in lines:
+                        draw_text(d, (170 + dx, yy), ln, fp, rgba("#FFFFFF", a * (1 - out)))
+                        yy += lh
+                y += lh * len(lines) + 40
+            return c
+        fr.add(key, make)
+    return W, H, 0
+
+
+def k_panel(item, g, fr):
+    """text column beside a framed picture: kicker, title, one line of detail"""
+    acc = g.get("accent", "#FFD400")
+    side = item.get("side", "right")
+    fk = _lf(g, "body", 34, "Bold")
+    ft = _lf(g, "display", 84)
+    fb = _lf(g, "body", 40, "Medium")
+    colw = int(W * 0.29)
+    x0 = int(W * 0.675) if side == "right" else 90
+    kick = _style_text(g, item.get("kicker", ""))
+    tl_ = wrap(_style_text(g, item.get("text", "")), ft, colw)
+    bl = wrap(item.get("sub", ""), fb, colw)
+    n = max(1, round(item["dur"] * FPS))
+    for i in range(n):
+        t = i / FPS
+        pin, pout = envelope(t, item["dur"], 0.6, 0.35)
+        ka = round(ease_out_cubic((t - 0.15) / 0.4), 2)
+        ta = round(ease_out_cubic((t - 0.3) / 0.45), 2)
+        ba = round(ease_out_cubic((t - 0.6) / 0.45), 2)
+        out = round(ease_in_cubic(pout), 2)
+        key = (ka, ta, ba, out)
+
+        def make(ka=ka, ta=ta, ba=ba, out=out):
+            c = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            d = ImageDraw.Draw(c)
+            lt, lb = text_size(ft, "Hg")[1], text_size(fb, "Hg")[1]
+            total = (60 if kick else 0) + lt * len(tl_) + 24 + lb * len(bl)
+            y = (H - total) // 2
+            if kick:
+                if ka > 0:
+                    d.rectangle([x0, y + 16, x0 + int(46 * ka), y + 22], fill=rgba(acc, 1 - out))
+                    draw_text(d, (x0 + 62, y), kick, fk, rgba(acc, ka * (1 - out)), 4)
+                y += 60
+            for ln in tl_:
+                if ta > 0:
+                    draw_text(d, (x0, y + int(30 * (1 - ta))), ln, ft, rgba("#FFFFFF", ta * (1 - out)))
+                y += lt
+            y += 24
+            for ln in bl:
+                if ba > 0:
+                    draw_text(d, (x0, y), ln, fb, rgba("#E6E6E6", ba * (1 - out)))
+                y += lb
+            return c
+        fr.add(key, make)
+    return W, H, 0
+
+
+def k_split_labels(item, g, fr):
+    """labels over the two halves of a split screen"""
+    acc = g.get("accent", "#FFD400")
+    f = _lf(g, "display", 72)
+    labs = [_style_text(g, item.get("left", "")), _style_text(g, item.get("right", ""))]
+    n = max(1, round(item["dur"] * FPS))
+    for i in range(n):
+        t = i / FPS
+        pin, pout = envelope(t, item["dur"], 0.5, 0.3)
+        a = tuple(round(ease_out_cubic((t - 0.1 - 0.25 * k) / 0.4), 2) for k in range(2))
+        out = round(ease_in_cubic(pout), 2)
+        key = (a, out)
+
+        def make(a=a, out=out):
+            c = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+            d = ImageDraw.Draw(c)
+            for k, (lab, al) in enumerate(zip(labs, a)):
+                if not lab or al <= 0:
+                    continue
+                lw, lh = text_size(f, lab, 2)
+                cx = W // 4 + k * W // 2
+                y = H - 200 + int(30 * (1 - al))
+                d.rectangle([cx - lw // 2 - 28, y - 10, cx + lw // 2 + 28, y + lh + 12], fill=rgba("#000000", 0.6 * al * (1 - out)))
+                d.rectangle([cx - lw // 2 - 28, y + lh + 12, cx + lw // 2 + 28, y + lh + 18], fill=rgba(acc, al * (1 - out)))
+                draw_text(d, (cx - lw // 2, y), lab, f, rgba("#FFFFFF", al * (1 - out)), 2)
+            return c
+        fr.add(key, make)
+    return W, H, 0
+
+
 KINDS = {"pop": lambda it, g, fr: k_simple(it, g, fr, "pop"),
          "slide_up": lambda it, g, fr: k_simple(it, g, fr, "slide_up"),
          "highlight": lambda it, g, fr: k_simple(it, g, fr, "highlight"),
@@ -571,7 +821,9 @@ KINDS = {"pop": lambda it, g, fr: k_simple(it, g, fr, "pop"),
          "lower_third": k_lower_third, "counter": k_counter, "quote": k_quote,
          "title": lambda it, g, fr: k_card(it, g, fr, False),
          "chapter": lambda it, g, fr: k_card(it, g, fr, True),
-         "caption": k_caption}
+         "caption": k_caption, "stat": k_stat, "list_item": k_list_item, "bullets": k_bullets,
+         "panel": k_panel, "split_labels": k_split_labels}
+FULL_FRAME = {"title", "chapter", "stat", "list_item", "bullets", "panel", "split_labels"}
 
 DEFAULT_POS = {"title": "center", "chapter": "center", "quote": "center", "caption": "bottom", "lower_third": "lower_left",
                "date_stamp": "top_left", "counter": "center"}
@@ -586,6 +838,6 @@ def render_item(item, gfx_style, out_dir):
                     or gfx_style.get("position", "lower_left"))
     fr = Frames(out_dir)
     cw, ch, pad = KINDS[kind](item, gfx_style, fr)
-    x, y = (0, 0) if kind in ("title", "chapter") else place(cw, ch, item["position"], pad)
+    x, y = (0, 0) if kind in FULL_FRAME else place(cw, ch, item["position"], pad)
     return {"list": str(fr.write_list()), "x": int(x), "y": int(y), "start": item["start"], "dur": item["dur"],
             "frames": len(fr.cache)}

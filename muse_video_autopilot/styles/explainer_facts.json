@@ -32,5 +32,6 @@
               "text_lower_third": ["swipe", -15], "text_quote": ["paper", -14], "text_title": ["riser", -10], "text_chapter": ["hit", -11]},
   "music": {"mood_prompt": "upbeat light electronic background music, curious and positive, steady beat, no vocals", "volume_db": -20},
   "ai_image_prompt": "Clean, bright, modern photograph, vivid colours, simple composition, no text:",
+  "layout_hint": "Layouts: lots of stat and list cards; bullets for steps; split for comparisons; frame for the object being explained. Change layout often; keep full scenes short.",
   "planner_hint": "Show exactly the thing being said, literally. Short concrete queries ('honeybee close up', 'stock market screen'). text_type: number for every statistic (pop_text = '3 BILLION'), keyword for the one key word, fact for a surprising claim, name for a person (pop_sub = who)."
 }

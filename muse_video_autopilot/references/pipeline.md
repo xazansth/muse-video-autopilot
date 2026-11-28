@@ -1,34 +1,61 @@
 # Scene plan, footage ranking, review, sound: the details
 
 ## plan.json (Muse writes it, `plan.py timeline` checks it)
+The edit is planned **scene by scene like a documentary editor**: what the viewer sees, what appears on screen and exactly when. Every scene has one **layout** that fits what the narration is doing.
+
 ```json
 {"scenes": [
   {"id": 1,
-   "text": "In the summer of 1922, a young archaeologist stood before a sealed doorway in the Valley of the Kings.",
-   "queries": ["Valley of the Kings Egypt", "Egyptian tomb entrance desert"],
-   "pop_text": "1922", "text_type": "year", "pop_sub": "",
-   "chapter": "",
-   "visual": ""}
+   "text": "In the winter of 2024, a magnitude 7.5 earthquake cut power to tens of thousands of homes on the Noto Peninsula.",
+   "queries": ["Noto Peninsula earthquake damage", "Japan winter power outage"],
+   "shot_queries": ["Noto Peninsula collapsed houses snow", "Japanese town dark at night winter"],
+   "layout": "full", "pop_text": "Noto Peninsula", "text_type": "place", "at": "Noto Peninsula"},
+  {"id": 2,
+   "text": "More than thirty thousand homes had no electricity for days.",
+   "queries": ["Japanese apartment dark window night"],
+   "layout": "stat", "card": {"value": "30,000+", "label": "homes without electricity"}, "at": "thirty thousand"},
+  {"id": 3,
+   "text": "The first answer sits in almost every Japanese living room: the kotatsu.",
+   "queries": ["Japanese kotatsu table", "kotatsu blanket living room"],
+   "layout": "list", "card": {"n": 1, "title": "Kotatsu", "sub": "a low table with a heated blanket"}, "chapter": "The Kotatsu"}
 ]}
 ```
 - `id`: 1, 2, 3 … in order.
-- `text`: the script's own words, split into scenes **in order, nothing skipped, nothing reworded** (97% coverage in order is required). Usually 1-2 sentences, at least 1.2 s of speech. Long scenes are split into shots by the style's `max_shot_s`.
-- `queries`: 1-4 search phrases, the most specific first, each 2-5 words naming **something visible** (a place, object, person, action, era). Bad: "the secret", "importance". Good: "Tutankhamun gold mask", "Luxor west bank aerial". Follow the style's `planner_hint`. Reuse a query across scenes on the same subject: searches are rate-limited.
-- `pop_text` + `text_type`: the on-screen text for this scene. `text_type` decides the animation (the style maps it, e.g. history: year → typed date stamp, name → lower third):
-  - `year` / `date`: "1922", "November 4, 1922"
-  - `place`: "Luxor, Egypt"
-  - `name`: a person; put who they are in `pop_sub` ("British archaeologist")
-  - `number`: any figure; it counts up on screen ("5,398 objects", "$4.2 billion")
-  - `keyword`: one strong word or phrase
-  - `fact`: a short striking claim, shown highlighted
-  - `quote`: a real, sourced quote (up to 24 words); `pop_sub` = who said it
-  Rules: at most 6 words / 42 characters (quotes: 24 words / 160), on about 1 scene in 3, never two scenes in a row, never the same type three times in a row. Prefer numbers, names, dates and places, because they make the strongest graphics. Leave it empty when `Captions` = `none`.
-- `chapter`: optional chapter title (40 characters max) on the first scene of a new part. Use it in videos over 6 minutes, about every 3-5 minutes, at real turns in the story. Not on scene 1 (the intro title covers it).
+- `text`: the script's own words, split into scenes **in order, nothing skipped, nothing reworded** (97% coverage in order is required). Usually 1-2 sentences, at least 1.2 s of speech.
+- `queries`: 1-4 search phrases, the most specific first, each 2-5 words naming **something that can be filmed** (a place, object, person, action, era). Include the country or place whenever the line is about one ("Japanese kerosene heater", not "kerosene heater"). Bad: "the secret", "importance", "survival". Follow the style's `planner_hint`.
+- `shot_queries` (strongly recommended for scenes over 6 s): one query **per shot**, each showing a **different** thing (the object, then hands using it, then the room around it). Every shot searches its own query first, so neighbouring shots never get the same clips. A scene of `d` seconds has about `d / max_shot_s` shots (a layout scene: the layout shot, then the rest).
+- `layout`: how the scene is shown. Pick the one that fits what the line **does**:
+
+  | layout | use it when the line… | `card` |
+  |---|---|---|
+  | `full` | describes, tells the story (most scenes) | – |
+  | `stat` | gives a striking number (the number owns the screen, counts up) | `value` (≤14 chars), `label` (≤40) |
+  | `list` | starts a numbered item ("the first invention…") | `n`, `title` (≤26), `sub` |
+  | `bullets` | lists 2-4 things (a kit, steps, rules) | `title`, `points` (2-4, ≤48 chars), `at`: one phrase per point from the text, so each point appears when it is said |
+  | `frame` | introduces a specific object, person or place to look at closely (picture framed, text beside it) | `kicker`, `title`, `sub` |
+  | `split` | compares two things (then/now, Japan/America, with/without) | `left`, `right` labels; picks.json gives `pick2` for the right side |
+  | `quote` | quotes a real, sourced person | `text` (≤160), `who` |
+
+  The layout holds for its first few seconds (stat 6 s, list 6.5, frame 8, split 7, quote 9, bullets 12); a longer scene then continues with normal shots.
+- `pop_text` + `text_type`: a short on-screen word for a `full` scene (`year`, `date`, `place`, `name` + `pop_sub` role, `number`, `keyword`, `fact`, `quote`). At most 6 words / 42 characters.
+- `at`: the exact words in the scene's text where the text or card should land (the moment they are spoken). If left out, the pop_text or card words are looked for in the text; else the scene start.
+- `chapter`: a chapter title (≤40 chars) on the first scene of a new part; videos over 6 min, every 3-5 min. Not on scene 1.
 - `visual`: optional per-scene override (`stock`, `archive`, `ai33_image`, `muse_image`, `muse_video`).
+
+**Rhythm rules** (the timeline check enforces the first):
+- Never more than **28 s** of plain footage with no text, card or layout. `plan.py timeline` lists any stretch that breaks this.
+- Use a **mix**: in a 10-20 minute video, aim for roughly 1 stat or list per minute, a frame or split every 1-2 minutes, bullets where the script lists things, and `full` scenes in between. Never the same non-full layout twice in a row.
+- A listicle title ("Japan's 7 inventions…") gets one `list` card per item, numbered in order.
+- Each video must look made for **its** story: the cards carry its facts and names, not generic words.
+- Follow the style's `layout_hint` for which layouts suit it.
 
 If `plan.py timeline` fails, it says exactly why. Fix plan.json and run it again (max 3 times).
 
 ## Footage: candidates → Muse ranks → fetch
+Always pass `--sources <the row's Sources>` when it is set (see sheet-schema.md).
+
+**Own clips first.** If the row has `Footage Links`, the inputs step put them in `<job>/own/`. Run `fetch_media.py … --mode own`: it cuts them into pieces at scene changes and draws `candidates/own_NN.jpg`. Look at those sheets before ranking: in picks.json any shot may use `"pick": "own:o7"` (each piece once).
+
 When `footage_ranking` = `on`:
 1. `fetch_media.py … --mode candidates --per-shot <candidates_per_shot>` gathers up to N candidates per shot (video first when the style wants video), downloads thumbnails only, and writes `candidates.json` and `candidates/sheet_NN.jpg`. Each row of a sheet is one shot: its id and narration on the left, candidates `c1…cN` with VIDEO/PHOTO and source labels.
 2. **Look at every sheet** and write `picks.json`:
@@ -41,6 +68,15 @@ When `footage_ranking` = `on`:
    - **7-8:** clearly the right subject or era
    - **6:** related and acceptable
    - **≤5:** wrong country, era or person, a watermark or logo burned in, big foreign text, a low-quality or blurry image, gore or nudity. Don't pick it.
+   Also **never pick** (score ≤4), however pretty:
+   - anything that looks AI-generated, cartoon, illustrated or 3D-rendered when the line is about real life
+   - holiday decoration (Christmas, Santa, gift wrap) unless the line is about that holiday
+   - a Western house, street or person for a line about Japan (or any mismatch of country)
+   - disaster footage from another event or country presented as the one in the line
+   - "lifestyle stock" that only shares a mood (popcorn by a fire for a line about heaters)
+   - the same clip already picked for another shot (each clip once per video; fetch refuses repeats)
+   A precise **photo** of the right object beats a vague video. Score honestly: a 6 is "acceptable filler", only for connective lines.
+   For a `split` shot also give `pick2` (the right side): a different candidate.
    Prefer VIDEO over PHOTO when both fit equally. Avoid picking near-identical images for neighbouring shots.
 3. **Round 2 for shots with no good pick** (pick `null` or score below 6). Don't leave them to the fetcher: its automatic search picks blind (live, 5 of 66 blind picks in a 20-minute video showed the wrong thing: a zombie hand, an oden pot, a soap bubble). Write `requery.json` = `{"<shot>": ["<new query>", …]}` with 2-4 **new, more visual** queries per shot: describe what can be filmed (e.g. "hands holding heat pack snow", not "kairo history"), and widen to a related subject when the exact one has no footage. Run `fetch_media.py … --mode candidates --requery requery.json --per-shot <n>`, look at every `candidates/retry_NN.jpg` (new candidates are numbered after the old ones), and update those shots in picks.json. One round 2 only.
 4. `fetch_media.py … --mode fetch` downloads the picks (backups if a pick fails) and checks every file. Shots still without a pick are searched automatically and listed in `auto_filled`; the review checks each of them.
@@ -59,6 +95,15 @@ The renderer adds, by itself:
 - **Text and cards:** the animated text from plan.json, the intro title card, chapter cards, and captions timed to the voice.
 - **Sound effects** timed to the cuts and text.
 - **Audio:** the music, ducked under the voice, and the whole mix normalised to -14 LUFS.
+
+## Not repetitive, not "template" (YouTube reused / repetitious content)
+YouTube demonetises channels whose videos look mass-produced or reuse others' footage without adding much. What keeps these videos clear:
+- original research and script, original voice-over, sources listed
+- every clip used once per video, and each video's footage chosen for its own lines (no shared intro footage across videos)
+- layouts and cards that carry the video's own facts, timed to the narration
+- per-video variation: transitions are seeded by the video ID, so no two videos cut alike
+- credits for every source in the description
+Never download from YouTube or re-upload other creators' videos.
 
 ## Visual review (after render, before upload)
 1. `review_sheet.py --job <dir>`: contact sheets in `review/sheet_NN.jpg` with one frame from the middle of **every** shot (each tile = time + shot id, 16 per sheet; a 20-minute video with 218 shots gives 14 sheets). Shots nobody ranked are labelled **AUTO** in red: check those first. Look at every sheet.

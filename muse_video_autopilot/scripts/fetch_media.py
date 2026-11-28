@@ -21,7 +21,18 @@ Sources (free to use in monetised videos when credited as recorded):
   wikimedia   Wikimedia Commons           public domain / CC0 / CC BY / CC BY-SA only
   archive     Internet Archive            public-domain-marked films, title must match the query
   nasa        NASA Image and Video Library (public domain; NASA is not endorsing the video)
-The style decides the order; --visuals narrows it. A source without a key is skipped.
+  own         the user's own or licensed clips (the row's Footage Links), cut into pieces by --mode own
+The style decides the order; --visuals narrows it; --sources (the sheet's Sources) sets it exactly.
+A source without a key is skipped.
+
+  0) python3 fetch_media.py --job <dir> --style <style> --mode own
+       -> cuts every file in <job>/own/ (downloaded by Muse from the row's Footage Links) into
+          pieces at scene changes, writes own.json and candidates/own_NN.jpg. In picks.json any
+          shot may then use "pick": "own:o7". Each piece is used once.
+
+No clip is used twice in one video: picks that repeat a clip fall back to their backups, and the
+candidates offered to neighbouring shots never overlap (found live: 28 clips came back within
+15 s because every shot of a scene searched the same words).
 
 Shots whose scene asks for muse_image / muse_video are listed in needs_muse.json for Muse to make.
 Writes media.json and CREDITS.md. Safe to re-run: valid files already in media/ are kept.
@@ -239,7 +250,11 @@ def get_asset(c, dest_base, dur):
             if not url:
                 raise StepError("fetch", "no NASA rendition")
             kind = "video" if kind == "nasa_video" else "image"
-        if kind == "image":
+        if kind == "own":
+            p = dest_base.with_suffix(".src.mp4")
+            run(["ffmpeg", "-y", "-v", "error", "-ss", f"{c['start']:.2f}", "-i", c["path"], "-t", f"{c['dur']:.2f}", "-an",
+                 "-vf", "scale=-2:1080", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", str(p)], "fetch", timeout=600)
+        elif kind == "image":
             ext = ".png" if url.lower().split("?")[0].endswith(".png") else ".jpg"
             p = download(url, dest_base.with_suffix(ext), "fetch", max_mb=40)
         elif kind == "video":
@@ -283,18 +298,25 @@ def setup(a):
     style = load_style(a.style)
     tl = read_json(job / "timeline.json")
     order = list(style["sources"])
+    if getattr(a, "sources", None):
+        want = [x.strip() for x in a.sources.split(",") if x.strip()]
+        bad = [x for x in want if x not in SOURCES and x not in ("own", "ai33_image", "muse_image", "muse_video")]
+        if bad:
+            raise StepError("fetch", f"unknown source(s) {bad}: use pexels, pixabay, wikimedia, archive, nasa, own", retry=False)
+        order = [x for x in want if x in SOURCES]
     if a.visuals == "stock":
         order = [s for s in order if s in ("pexels", "pixabay")]
     elif a.visuals == "archive":
         order = [s for s in order if s in ("wikimedia", "archive", "nasa")]
     have_any = [s for s in order if s in ("wikimedia", "archive", "nasa") or creds.available(f"custom.{s}")]
-    if not have_any and a.visuals not in ("ai33_image", "muse_image", "muse_video"):
+    if not have_any and a.visuals not in ("ai33_image", "muse_image", "muse_video") and not (job / "own.json").exists():
         raise StepError("fetch", "no footage source available: add Pexels/Pixabay keys or use visuals=archive", retry=False)
     shots = []
     for sc in tl["scenes"]:
         for j, sh in enumerate(sc["shots"]):
             shots.append({"sid": f"s{int(sc['id']):04d}_{j}", "scene": sc, "j": j, "dur": sh["dur"],
-                          "mode": sc.get("visual") or a.visuals})
+                          "mode": sc.get("visual") or a.visuals, "queries": sh.get("queries") or sc["queries"],
+                          "layout": sh.get("layout", "full")})
     return job, style, tl, order, shots
 
 
@@ -307,7 +329,7 @@ def gather(sh, order, style, used, n):
     wv = want_video_for(sh, style)
     out, seen = [], set()
     for pref in (wv, not wv):
-        for q in sh["scene"]["queries"]:
+        for q in sh["queries"]:
             for src in order:
                 for c in search(src, q, pref):
                     if c["id"] in used or c["id"] in seen:
@@ -375,11 +397,12 @@ def mode_candidates(a):
     (cdir / "thumbs").mkdir(parents=True, exist_ok=True)
     requery = read_json(job / a.requery) if a.requery else None
     table = read_json(job / "candidates.json", default={}) if requery is not None else {}
-    used, rows = set(), []
+    used, rows, recent = set(), [], []
     for sh in shots:
         if sh["mode"] in ("muse_image", "muse_video", "ai33_image"):
             continue
         offered = table.get(sh["sid"], [])
+        near = {cid for ids in recent[-6:] for cid in ids}   # the last 6 shots' candidates
         if requery is not None:
             if sh["sid"] not in requery:
                 continue
@@ -388,10 +411,11 @@ def mode_candidates(a):
             if not qs:
                 raise StepError("fetch", f"{a.requery}: {sh['sid']} has no queries", retry=False)
             sh = {**sh, "scene": {**sh["scene"], "queries": qs}}
-            used_here = used | {c["id"] for c in offered}
+            used_here = used | near | {c["id"] for c in offered}
         else:
-            used_here = used
-        cands = gather(sh, order, style, used_here, a.per_shot)
+            used_here = used | near
+        cands = gather(sh, order, style, used_here, a.per_shot + (2 if sh["layout"] == "split" else 0))
+        recent.append([c["id"] for c in cands])
         keep = []
         start = len(offered) if requery is not None else 0
         for k, c in enumerate(cands, start + 1):
@@ -413,6 +437,70 @@ def mode_candidates(a):
             "picks_file": str(job / "picks.json"), "round": 2 if requery is not None else 1}
 
 
+# ---------- mode: own (the user's own / licensed clips) ----------
+
+def mode_own(a):
+    """cut every clip in <job>/own/ into pieces at scene changes (max 8 s), thumbnail them, sheet them"""
+    job = Path(a.job)
+    src_dir = job / "own"
+    files = sorted(p for p in src_dir.glob("*") if p.suffix.lower() in (".mp4", ".mov", ".mkv", ".webm", ".m4v", ".jpg", ".jpeg", ".png"))
+    if not files:
+        raise StepError("fetch_own", f"no clips in {src_dir}: download the row's Footage Links there first", retry=False)
+    cdir = job / "candidates"
+    (cdir / "thumbs").mkdir(parents=True, exist_ok=True)
+    pieces, k = [], 0
+    for f in files:
+        info = probe(f)
+        if not info["has_video"]:
+            continue
+        if info["is_image"]:
+            k += 1
+            pieces.append({"oid": f"o{k}", "id": f"own-{f.stem}", "kind": "image", "url": f.resolve().as_uri(),
+                           "path": str(f.resolve()), "start": 0, "dur": 0, "source": "own", "license": "own / licensed",
+                           "author": "", "page": ""})
+            continue
+        import subprocess
+        err = subprocess.run(["ffmpeg", "-v", "info", "-i", str(f), "-an", "-vf", "scale=320:-2,select='gt(scene,0.3)',showinfo",
+                              "-f", "null", "-"], capture_output=True, text=True, encoding="utf-8", errors="replace").stderr or ""
+        cuts = [0.0] + [float(x) for x in re.findall(r"pts_time:([\d.]+)", err)] + [info["duration"]]
+        for t0, t1 in zip(cuts, cuts[1:]):
+            t = t0 + 0.3
+            while t1 - t >= 2.0:
+                d = min(8.0, t1 - t - 0.2)
+                k += 1
+                pieces.append({"oid": f"o{k}", "id": f"own-{f.stem}-{k}", "kind": "own", "path": str(f.resolve()),
+                               "start": round(t, 2), "dur": round(d, 2), "source": "own", "license": "own / licensed",
+                               "author": "", "page": ""})
+                t += d + 0.2
+    if not pieces:
+        raise StepError("fetch_own", "the own clips gave no usable pieces (each needs 2 s or more)", retry=False)
+    for pc in pieces:
+        tp = cdir / "thumbs" / f"own_{pc['oid']}.jpg"
+        run(["ffmpeg", "-y", "-v", "error", "-ss", str(pc["start"] + min(1.0, pc["dur"] / 2)), "-i", pc["path"],
+             "-frames:v", "1", "-vf", "scale=400:-2", str(tp)], "fetch_own", timeout=120)
+    write_json(job / "own.json", pieces)
+    from PIL import Image, ImageDraw, ImageFont
+    f_ = ImageFont.truetype(str(ASSETS_DIR / "fonts" / "Inter.ttf"), 20)
+    sheets = []
+    for si in range(0, len(pieces), 20):
+        chunk = pieces[si:si + 20]
+        img = Image.new("RGB", (5 * 410 + 10, ((len(chunk) + 4) // 5) * 262 + 10), (24, 24, 28))
+        d = ImageDraw.Draw(img)
+        for i, pc in enumerate(chunk):
+            x, y = 10 + (i % 5) * 410, 10 + (i // 5) * 262
+            try:
+                th = Image.open(cdir / "thumbs" / f"own_{pc['oid']}.jpg").convert("RGB")
+                th.thumbnail((400, 225))
+                img.paste(th, (x, y))
+            except Exception:
+                pass
+            d.text((x + 4, y + 228), f"own:{pc['oid']}  {pc['dur']:.1f}s", font=f_, fill=(255, 210, 0))
+        sp = cdir / f"own_{si // 20 + 1:02d}.jpg"
+        img.save(sp, quality=85)
+        sheets.append(str(sp))
+    return {"pieces": len(pieces), "sheets": sheets, "next": "use own:oN in picks.json for any shot it fits"}
+
+
 # ---------- mode: fetch / auto ----------
 
 def mode_fetch(a):
@@ -422,10 +510,19 @@ def mode_fetch(a):
     manifest = read_json(job / "media.json", default={"shots": {}})
     used = {v["id"] for v in manifest["shots"].values() if v.get("id")}
     picks, table = {}, {}
+    own = {o["oid"]: o for o in read_json(job / "own.json", default=[])}
     if a.mode == "fetch" and (job / (a.picks or "picks.json")).exists():
         picks = read_json(job / (a.picks or "picks.json"))
         table = read_json(job / "candidates.json")
-        bad = [s for s, p in picks.items() if p.get("pick") and not any(c["cid"] == p["pick"] for c in table.get(s, []))]
+        for s_, p_ in picks.items():   # own pieces can be picked for any shot
+            for key in ("pick", "pick2"):
+                v = str(p_.get(key) or "")
+                if v.startswith("own:") and v[4:] in own:
+                    table.setdefault(s_, [])
+                    if not any(c["cid"] == v for c in table[s_]):
+                        table[s_].append({**own[v[4:]], "cid": v})
+        bad = [s for s, p in picks.items() for key in ("pick", "pick2")
+               if p.get(key) and not any(c["cid"] == p[key] for c in table.get(s, []))]
         if bad:
             raise StepError("fetch", f"picks.json names candidates that don't exist: {bad[:8]}", retry=False)
 
@@ -455,17 +552,32 @@ def mode_fetch(a):
         picked = None
         p = picks.get(sid) or {}
         if p.get("pick") and float(p.get("score", 10)) >= 6:
-            c = next(c for c in table[sid] if c["cid"] == p["pick"])
-            got = get_asset(c, media_dir / sid, sh["dur"])
-            if got:
-                picked, from_picks = (c, got), from_picks + 1
-            else:   # pick failed to download: try the next best ranked candidates
-                for alt in p.get("backup", []):
-                    c = next((c for c in table[sid] if c["cid"] == alt), None)
-                    got = c and get_asset(c, media_dir / sid, sh["dur"])
-                    if got:
-                        picked = (c, got)
-                        break
+            # the pick, then its backups; a clip already used elsewhere in this video is skipped
+            for n_, cid in enumerate([p["pick"]] + list(p.get("backup", []))):
+                c = next((c for c in table.get(sid, []) if c["cid"] == cid), None)
+                if not c or c["id"] in used:
+                    if c:
+                        log(f"{sid}: {c['id']} is already used in this video - next choice")
+                    continue
+                got = get_asset(c, media_dir / sid, sh["dur"])
+                if got:
+                    picked = (c, got)
+                    from_picks += n_ == 0
+                    break
+        allowed = [x.strip() for x in (a.sources or "").split(",")]
+        if not picked and picks and "ai33_image" in allowed and ai_used < a.ai_images_max:
+            # nothing real fitted, even after round 2: an AI picture of the line beats a wrong clip
+            prompt = f"{style['ai_image_prompt']} {sh['queries'][0]}. {sc['text'][:300]}"
+            try:
+                run([sys.executable, str(Path(__file__).parent / "ai33.py"), "image", "--job", str(job),
+                     "--prompt", prompt, "--out", f"media/{sid}.png"], "ai_image", timeout=1500)
+                manifest["shots"][sid] = {"file": f"{sid}.png", "source": "ai33_image", "id": f"ai33-{sid}",
+                                          "license": "AI generated (AI33)", "author": "", "page": ""}
+                ai_used += 1
+                write_json(job / "media.json", manifest)
+                continue
+            except StepError as e:
+                log(f"{sid}: AI image failed ({e.msg}) - searching instead")
         if not picked:
             for c in gather(sh, order, style, used, 8):
                 got = get_asset(c, media_dir / sid, sh["dur"])
@@ -479,6 +591,23 @@ def mode_fetch(a):
             continue
         c, got = picked
         used.add(c["id"])
+        if sh["layout"] == "split" and not existing(media_dir, sid + "b"):   # the second picture of a split screen
+            second = None
+            c2 = next((x for x in table.get(sid, []) if x["cid"] == p.get("pick2")), None)
+            if c2 and c2["id"] not in used:
+                g2 = get_asset(c2, media_dir / (sid + "b"), sh["dur"])
+                second = g2 and (c2, g2)
+            if not second:
+                for c2 in gather(sh, order, style, used, 6):
+                    g2 = get_asset(c2, media_dir / (sid + "b"), sh["dur"])
+                    if g2:
+                        second = (c2, g2)
+                        break
+            if second:
+                used.add(second[0]["id"])
+                manifest["shots"][sid + "b"] = {"file": second[1].name, "source": second[0]["id"].split("-")[0],
+                                                "id": second[0]["id"], "page": second[0].get("page", ""),
+                                                "author": second[0].get("author", ""), "license": second[0].get("license", "")}
         manifest["shots"][sid] = {"file": got.name, "source": c["id"].split("-")[0], "id": c["id"], "page": c.get("page", ""),
                                   "author": c.get("author", ""), "license": c.get("license", ""),
                                   "score": p.get("score") if p.get("pick") == c.get("cid") else None,
@@ -501,6 +630,10 @@ def mode_fetch(a):
         failed = [f for f in failed if f["shot"] not in manifest["shots"]]
 
     write_json(job / "media.json", manifest)
+    ids = [v.get("id") for k, v in manifest["shots"].items() if v.get("id") and not v.get("filled_from")]
+    dupes = sorted({i for i in ids if ids.count(i) > 1})
+    if dupes:
+        log(f"warning: clips used more than once: {dupes[:10]}")
     credits, seen = ["# Credits", "", "Footage and images used in this video:", ""], set()
     for v in manifest["shots"].values():
         if v.get("id") and v["id"] not in seen and v.get("page"):
@@ -522,7 +655,7 @@ def mode_fetch(a):
     for v in manifest["shots"].values():
         kinds["video" if str(v.get("file", "")).endswith(".mp4") else "image"] += 1
     return {"shots": total, "from_picks": from_picks, "videos": kinds["video"], "images": kinds["image"],
-            "reused_assets": reused, "ai_images": ai_used, "auto_filled": auto_filled,
+            "reused_assets": reused, "ai_images": ai_used, "auto_filled": auto_filled, "repeated_clips": dupes,
             "credits": str(job / "CREDITS.md")}
 
 
@@ -532,7 +665,8 @@ def cli():
     ap.add_argument("--style", required=True)
     ap.add_argument("--visuals", default="mixed",
                     choices=["stock", "archive", "mixed", "ai33_image", "muse_image", "muse_video"])
-    ap.add_argument("--mode", default="auto", choices=["candidates", "fetch", "auto"])
+    ap.add_argument("--mode", default="auto", choices=["own", "candidates", "fetch", "auto"])
+    ap.add_argument("--sources", help="comma list from the sheet's Sources (e.g. pexels,pixabay,wikimedia); default: the style's")
     ap.add_argument("--per-shot", type=int, default=4)
     ap.add_argument("--picks", default="picks.json")
     ap.add_argument("--requery", help="candidates round 2: JSON {shot_id: [new queries]} for the shots with no good pick")
@@ -540,6 +674,8 @@ def cli():
     a = ap.parse_args()
     if not 2 <= a.per_shot <= 6:
         raise StepError("fetch", "--per-shot must be 2-6", retry=False)
+    if a.mode == "own":
+        return mode_own(a)
     return mode_candidates(a) if a.mode == "candidates" else mode_fetch(a)
 
 

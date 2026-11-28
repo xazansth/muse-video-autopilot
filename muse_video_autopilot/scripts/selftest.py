@@ -19,7 +19,7 @@ import creds  # noqa: E402
 from common import ASSETS_DIR, STYLES_DIR, StepError, http, main_wrap, run  # noqa: E402
 
 REQ_STYLE_KEYS = {"name", "label", "description", "pace", "video_share", "sources", "grade", "motion", "transitions",
-                  "gfx", "kind_map", "sfx_map", "captions_default", "music", "ai_image_prompt", "planner_hint"}
+                  "gfx", "kind_map", "sfx_map", "captions_default", "music", "ai_image_prompt", "planner_hint", "layout_hint"}
 KNOWN_TRANSITIONS = {"cut", "fade", "flash", "whip", "zoom_punch", "glitch", "light_leak", "film_burn"}
 
 
@@ -95,11 +95,13 @@ def test_render():
             {"id": 1, "start": 0, "end": 6, "dur": 6, "text": "one two three four five six", "queries": ["x"], "pop_text": "1,000 tests",
              "text_type": "number", "pop_sub": "", "chapter": "", "visual": "", "shots": [{"start": 0, "end": 6, "dur": 6}]},
             {"id": 2, "start": 6, "end": 12, "dur": 6, "text": "seven eight nine ten eleven twelve", "queries": ["x"],
-             "pop_text": "Self test", "text_type": "name", "pop_sub": "All systems", "chapter": "", "visual": "",
-             "shots": [{"start": 6, "end": 12, "dur": 6}]}]}
+             "pop_text": "", "text_type": "", "pop_sub": "", "chapter": "", "visual": "",
+             "layout": "split", "card": {"left": "Before", "right": "After"}, "pop_t": 6.5,
+             "shots": [{"start": 6, "end": 12, "dur": 6, "layout": "split"}]}]}
         (job / "timeline.json").write_text(json.dumps(tl))
         (job / "media.json").write_text(json.dumps({"shots": {"s0001_0": {"file": "s0001_0.jpg"},
-                                                              "s0002_0": {"file": "s0002_0.src.mp4"}}}))
+                                                              "s0002_0": {"file": "s0002_0.src.mp4"},
+                                                              "s0002_0b": {"file": "s0001_0.jpg"}}}))
         t0 = time.time()
         out = run([sys.executable, str(here / "render.py"), "--job", str(job), "--style", "explainer_facts",
                    "--captions", "kinetic", "--title", "Self test", "--sfx", "on"], "selftest", timeout=1800)
@@ -107,7 +109,8 @@ def test_render():
         res = json.loads(out.strip().splitlines()[-1])
         if not res.get("ok"):
             raise StepError("selftest", f"test render failed: {res.get('error')}")
-        if res.get("text_items", 0) < 2 or res.get("caption_pages", 0) < 1 or res.get("sfx_events", 0) < 1:
+        if (res.get("text_items", 0) < 2 or res.get("caption_pages", 0) < 1 or res.get("sfx_events", 0) < 1
+                or res.get("layouts", {}).get("split") != 1):
             raise StepError("selftest", f"test render is missing text, captions or sound effects: {res}")
         return {"seconds": round(took, 1), "render_speed": round(took / 12.0, 2)}
 
