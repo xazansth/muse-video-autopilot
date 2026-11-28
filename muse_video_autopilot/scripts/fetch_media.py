@@ -77,7 +77,8 @@ def s_pexels(q, want_video):
             f = min(files, key=lambda f: abs(f["width"] - 1920))
             res.append({"id": f"pexels-v{v['id']}", "kind": "video", "url": f["link"], "thumb": v.get("image"),
                         "page": v.get("url"), "author": (v.get("user") or {}).get("name", ""), "license": "Pexels License",
-                        "w": f["width"], "h": f["height"], "dur": v.get("duration", 0), "title": ""})
+                        "w": f["width"], "h": f["height"], "dur": v.get("duration", 0),
+                        "title": re.sub(r"[-_]+", " ", re.sub(r"-?\d+/?$", "", (v.get("url") or "").rstrip("/").rsplit("/", 1)[-1])).strip()})
     if want_video:
         return res
     d = http("https://api.pexels.com/v1/search?" + urllib.parse.urlencode(
@@ -351,7 +352,7 @@ def contact_sheets(job, rows, per_shot, prefix="sheet"):
     fdir = ASSETS_DIR / "fonts"
     f_small = ImageFont.truetype(str(fdir / "Inter.ttf"), 18)
     f_big = ImageFont.truetype(str(fdir / "Inter.ttf"), 22)
-    TW, TH, LW, RH, PER = 400, 225, 330, 262, 4
+    TW, TH, LW, RH, PER = 400, 225, 330, 290, 4
     sheets = []
     cdir = job / "candidates"
     for si in range(0, len(rows), PER):
@@ -383,8 +384,14 @@ def contact_sheets(job, rows, per_shot, prefix="sheet"):
                     d.rectangle([x, y, x + TW, y + TH], outline=(90, 90, 90))
                     d.text((x + 140, y + 100), "no preview", font=f_small, fill=(150, 150, 150))
                 kind = "VIDEO" if c["kind"] in ("video", "remote_video", "nasa_video") else "PHOTO"
-                d.rectangle([x, y + TH, x + TW, y + TH + 28], fill=(0, 0, 0))
+                d.rectangle([x, y + TH, x + TW, y + TH + 54], fill=(0, 0, 0))
                 d.text((x + 6, y + TH + 3), f"{c['cid']}  {kind}  {c['source']}", font=f_small, fill=(255, 210, 0))
+                # the clip's own title / tags: where and what it really is (found live: a Ukraine missile strike
+                # passed as the Noto earthquake because the thumbnail alone looked right)
+                ttl = " ".join(str(c.get("title") or "(no title)").split())
+                while ttl and d.textlength(ttl, font=f_small) > TW - 12:
+                    ttl = ttl[:-2]
+                d.text((x + 6, y + TH + 28), ttl, font=f_small, fill=(200, 200, 200))
         p = cdir / f"{prefix}_{si // PER + 1:02d}.jpg"
         img.save(p, quality=85)
         sheets.append(str(p))

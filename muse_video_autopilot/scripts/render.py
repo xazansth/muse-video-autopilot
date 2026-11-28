@@ -247,10 +247,22 @@ TRANS_SFX = {"whip": "whoosh", "zoom_punch": "hit", "flash": "flash", "glitch": 
              "light_leak": "whoosh_soft", "film_burn": "whoosh_soft", "fade": None, "cut": None}
 
 
-def sfx_events(cuts, items, style, base_db):
+SFX_DENSITY = {   # found live (V0004): 31 sounds in 3:22 felt busy and cheap. Default "low".
+    "low": {"gap": 6.0, "scene_only": True, "text": {"title", "chapter", "list_item", "stat"}},
+    "medium": {"gap": 3.0, "scene_only": True, "text": {"title", "chapter", "list_item", "stat", "bullets", "quote",
+                                                         "lower_third", "date_stamp", "counter", "panel", "split_labels"}},
+    "high": {"gap": 0.2, "scene_only": False, "text": None},
+}
+
+
+def sfx_events(cuts, items, style, base_db, density="low"):
+    """cuts: [(t, transition, starts_a_scene)]"""
     smap = style.get("sfx_map", {})
+    dz = SFX_DENSITY.get(density, SFX_DENSITY["low"])
     ev = []
-    for t, tr in cuts:
+    for t, tr, scene_cut in cuts:
+        if dz["scene_only"] and not scene_cut:
+            continue
         name, gain = smap.get(tr) or [TRANS_SFX.get(tr), -10]
         if name:
             pre = {"whoosh": 0.25, "whoosh_soft": 0.4, "riser": 1.5}.get(name, 0.0)
@@ -258,7 +270,7 @@ def sfx_events(cuts, items, style, base_db):
             if tr == "zoom_punch":
                 ev.append((max(0.0, t - 0.25), "whoosh", gain - 4 + base_db))
     for it in items:
-        if it["kind"] == "caption":
+        if it["kind"] == "caption" or (dz["text"] is not None and it["kind"] not in dz["text"]):
             continue
         name, gain = smap.get("text_" + it["kind"]) or [TEXT_SFX.get(it["kind"]), -12]
         if name:
@@ -269,9 +281,9 @@ def sfx_events(cuts, items, style, base_db):
                 ev.append((it["start"] + 0.05, name, gain + base_db))
     ev.sort()
     out = []
-    for e in ev:   # no pile-ups: keep sounds at least 0.2 s apart (the louder wins)
-        if out and e[0] - out[-1][0] < 0.2:
-            if e[2] > out[-1][2]:
+    for e in ev:   # no pile-ups: keep sounds at least `gap` apart (the louder wins); the title's riser+hit stay a pair
+        if out and e[0] - out[-1][0] < dz["gap"] and not (out[-1][1] == "riser" and e[1] == "hit"):
+            if e[2] > out[-1][2] and e[0] - out[-1][0] < 0.2:
                 out[-1] = e
             continue
         out.append(e)
@@ -284,7 +296,7 @@ def mix_audio(job, style, music, sfx_wav, music_db=None):
     out = job / "render" / "audio.m4a"
     dur = probe(job / "voice.mp3")["duration"]
     inputs = ["-i", str(job / "voice.mp3")]
-    fc = ["[0:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[v1][v2]"]
+    fc = ["[0:a]aresample=48000,aformat=channel_layouts=stereo,asplit=3[v1][v2][v3]"]
     mix = ["[v2]"]
     n = 1
     if music:
@@ -298,9 +310,13 @@ def mix_audio(job, style, music, sfx_wav, music_db=None):
         fc.append("[v1]anullsink")
     if sfx_wav:
         inputs += ["-i", str(sfx_wav)]
-        fc.append(f"[{n}:a]aresample=48000,aformat=channel_layouts=stereo[s]")
+        # softened (no harsh top end) and pushed under the voice while someone is speaking
+        fc.append(f"[{n}:a]aresample=48000,aformat=channel_layouts=stereo,highpass=f=70,lowpass=f=9500[s0]")
+        fc.append("[s0][v3]sidechaincompress=threshold=0.05:ratio=3:attack=15:release=350[s]")
         mix.append("[s]")
         n += 1
+    else:
+        fc.append("[v3]anullsink")
     fc.append("".join(mix) + f"amix=inputs={len(mix)}:duration=first:dropout_transition=0:normalize=0,"
                              f"afade=t=out:st={max(0, dur - 3):.2f}:d=3,loudnorm=I=-14:TP=-1.5:LRA=11[a]")
     run(["ffmpeg", "-y", "-v", "error", *inputs, "-filter_complex", ";".join(fc), "-map", "[a]", "-t", f"{dur:.3f}",
@@ -585,8 +601,8 @@ def main(a):
     sfx_wav, n_ev = None, 0
     if a.sfx == "on":
         lib = fx.sfx_library(work, a.sfx_source)
-        cuts = [(shots[i + 1]["t0"], t) for i, t in enumerate(trans)]
-        ev = sfx_events(cuts, items, style, style.get("sfx_base_db", 0))
+        cuts = [(shots[i + 1]["t0"], t, shots[i + 1]["scene_start"]) for i, t in enumerate(trans)]
+        ev = sfx_events(cuts, items, style, style.get("sfx_base_db", 0) + a.sfx_volume_db, a.sfx_density)
         n_ev = len(ev)
         if ev:
             sfx_wav = fx.build_sfx_track(ev, lib, tl["duration"], rdir / "sfx.wav", rdir / "sfx_tmp")
@@ -636,6 +652,8 @@ def cli():
     ap.add_argument("--music-db", type=float, default=None)
     ap.add_argument("--sfx", default="on", choices=["on", "off"])
     ap.add_argument("--sfx-source", default="builtin", choices=["builtin", "ai33"])
+    ap.add_argument("--sfx-volume-db", type=float, default=-6.0, help="offset on every sound effect (sheet: sfx_volume_db)")
+    ap.add_argument("--sfx-density", default="low", choices=["low", "medium", "high"], help="sheet: sfx_density")
     ap.add_argument("--captions", default="style", choices=["none", "keywords", "kinetic", "full", "style"])
     ap.add_argument("--title", default="")
     ap.add_argument("--intro", default="on", choices=["on", "off"])

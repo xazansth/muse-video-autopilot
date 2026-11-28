@@ -42,6 +42,8 @@
         ["music_volume_db", "", "blank = the style's level; e.g. -18 louder, -24 quieter"],
         ["music_folder", "", "Drive folder link with your own music (for drive_folder)"],
         ["default_sfx", "on", "on | off: sound effects on transitions and text"],
+        ["sfx_volume_db", "-6", "sound effects level: -6 default, -10 quieter, 0 louder"],
+        ["sfx_density", "low", "low (scene changes and big cards only, at most one every 6 s) | medium | high (every cut and text)"],
         ["sfx_source", "ai33", "ai33 (made once with AI33, best) | builtin (synthesised, free)"],
         ["default_captions", "style", "style | none | keywords | kinetic | full"],
         ["intro_card", "on", "on | off: animated title card at the start"],

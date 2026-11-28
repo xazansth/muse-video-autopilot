@@ -75,6 +75,7 @@ When `footage_ranking` = `on`:
    - disaster footage from another event or country presented as the one in the line
    - "lifestyle stock" that only shares a mood (popcorn by a fire for a line about heaters)
    - the same clip already picked for another shot (each clip once per video; fetch refuses repeats)
+   **Read the grey title line under every candidate** (its title or tags from the source). A title naming another country, city or event (e.g. "Ukraine missile strike", "Turkey earthquake", "Christmas market") is a 2, however well the picture fits. A missing title is not a reason to reject.
    A precise **photo** of the right object beats a vague video. Score honestly: a 6 is "acceptable filler", only for connective lines.
    For a `split` shot also give `pick2` (the right side): a different candidate.
    Prefer VIDEO over PHOTO when both fit equally. Avoid picking near-identical images for neighbouring shots.
@@ -87,7 +88,7 @@ When `footage_ranking` = `off`, run only `--mode auto`.
 - `fetch` with failed shots: up to 15% of shots are filled by repeating a neighbour's picture. Beyond that, rewrite those scenes' queries, rebuild the timeline and fetch again (max 2 times).
 
 ## Render flags (from the row and Settings)
-`render.py --job <dir> --style <style> --title "<Title>" --music <music.mp3|none> [--music-db <music_volume_db>] --sfx <on|off> --sfx-source <ai33|builtin> --captions <style|none|keywords|kinetic|full> --intro <intro_card> --chapters <chapter_cards>`
+`render.py --job <dir> --style <style> --title "<Title>" --music <music.mp3|none> [--music-db <music_volume_db>] --sfx <on|off> --sfx-source <ai33|builtin> --sfx-volume-db <sfx_volume_db> --sfx-density <sfx_density> --captions <style|none|keywords|kinetic|full> --intro <intro_card> --chapters <chapter_cards>`
 
 The renderer adds, by itself:
 - **Transitions**, picked per cut from the style's mix: cut, fade, flash, whip, zoom punch, glitch, light leak, film burn.

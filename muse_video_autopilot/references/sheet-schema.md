@@ -42,7 +42,7 @@ One Google Sheet controls everything. **`sheet_schema.json` is the exact definit
 Every key, its default and its meaning are in `sheet_schema.json`. The main ones:
 - **Voice:** `voice_id` (required), `voice_speed`
 - **Defaults per row:** `default_style`, `default_minutes`, `default_visuals`, `default_sources`, `default_music`, `default_sfx`, `default_captions`
-- **Sound:** `music_folder`, `music_volume_db`, `sfx_source` (`ai33` or `builtin`)
+- **Sound:** `music_folder`, `music_volume_db`, `sfx_source` (`ai33` or `builtin`), `sfx_volume_db` (default -6), `sfx_density` (`low` default, `medium`, `high`)
 - **Editing:** `intro_card`, `chapter_cards`, `footage_ranking`, `candidates_per_shot`
 - **Limits:** `max_videos_per_run`, `ai_images_max_per_video`
 - **Script:** `language`, `channel_notes`
