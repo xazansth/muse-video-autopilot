@@ -32,6 +32,18 @@ def installed():
 
 
 def latest():
+    """newest commit on the branch. git ls-remote first: it has no rate limit (found live: the GitHub
+    API's 60 requests/hour per IP ran out on Muse's shared address). The API is the fallback."""
+    if shutil.which("git"):
+        try:
+            r = subprocess.run(["git", "ls-remote", f"https://github.com/{REPO}.git", f"refs/heads/{BRANCH}"],
+                               capture_output=True, text=True, timeout=60)
+            sha = (r.stdout or "").split()[0] if r.returncode == 0 and r.stdout.strip() else ""
+            if len(sha) == 40:
+                return sha
+            log(f"git ls-remote gave nothing ({(r.stderr or '').strip()[:120]}) - trying the API")
+        except (OSError, subprocess.TimeoutExpired) as e:
+            log(f"git ls-remote failed ({e}) - trying the API")
     d = http(f"https://api.github.com/repos/{REPO}/commits/{BRANCH}", "update",
              headers={"Accept": "application/vnd.github+json"}, tries=3)
     return d["sha"]
