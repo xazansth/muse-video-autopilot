@@ -61,6 +61,9 @@ def authorize(req, connector):
     helper = _muse_helper()
     if helper:
         try:
+            if where == "query":   # key goes in the URL (Pixabay): the helper appends ?<param>=<surrogate>
+                req.full_url = helper.url_with_surrogate_query_param(req.full_url, connector, allowed_hosts=hosts)
+                return req
             r = helper.add_surrogate_to_request(req, connector, allowed_hosts=hosts)
             return r if r is not None else req
         except Exception as e:
