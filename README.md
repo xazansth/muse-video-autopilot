@@ -32,7 +32,7 @@ Add your own: copy a file in `muse_video_autopilot/styles/`, change it, and give
 4. Give Muse your **AI33 voice ID** (or let it list voices for you to pick).
 5. Muse creates the **Video Autopilot** sheet and the Drive folders, runs a self-test, and schedules runs at **06:00 and 18:00**.
 
-Then add titles to the `Videos` tab. To start right away, say **"run video autopilot"**. To see progress, say **"video autopilot status"**.
+Then add titles to the `Videos` tab. To start right away, say **"run video autopilot"**. To see progress, say **"video autopilot status"**. To get the latest version of the skill, say **"update video autopilot"**.
 
 ## The sheet (short version)
 `Videos`: **Title** (required) · Script · Audio · Style · Minutes · Visuals · Music · Voice ID · then the columns Muse fills: Status, Step, Error, Video Link…

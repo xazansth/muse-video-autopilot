@@ -24,6 +24,7 @@ Reference files: read them when you reach their step.
 | a scheduled task, "run video autopilot", "process my video sheet" | **Run** |
 | "video autopilot status" | **Status**: read the sheet and report counts per Status, rows in `ERROR`/`FAILED` with their Error, and `last_run`. Change nothing. |
 | "redo V0007" | set that row's Status to `REDO`, then do a **Run** |
+| "update video autopilot" | **Update**: wait until `Settings.run_lock` is empty. Then clone https://github.com/xazansth/muse-video-autopilot fresh, replace `~/workspace/custom-skills/muse_video_autopilot/` with its `muse_video_autopilot/` folder (local edits are dropped, since fixes belong in the repo), run `python3 -m py_compile` on the scripts and `selftest.py --live`, and report the new commit and the selftest result. The sheet, Vault keys, `$WORK` and schedules are left as they are. |
 
 ---
 
