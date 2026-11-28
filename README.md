@@ -59,7 +59,7 @@ To redo a video, set its Status to `REDO`. To skip one, set it to `SKIP`.
 muse_video_autopilot/
   SKILL.md            what Muse follows (Setup / Run / Status / Update)
   skill.yaml
-  scripts/            ai33.py  plan.py  fetch_media.py  render.py  gfx.py  fx.py  update.py  selftest.py  common.py  creds.py
+  scripts/            ai33.py  plan.py  fetch_media.py  links.py  render.py  gfx.py  fx.py  review_sheet.py  update.py  selftest.py  common.py  creds.py
   styles/             one JSON per style
   references/         sheet schema (json + md), script guide, pipeline rules, AI33 API, troubleshooting
   assets/fonts/       open-licence fonts (OFL / Apache 2.0, licences included)

@@ -443,15 +443,18 @@ def mode_own(a):
     """cut every clip in <job>/own/ into pieces at scene changes (max 8 s), thumbnail them, sheet them"""
     job = Path(a.job)
     src_dir = job / "own"
-    files = sorted(p for p in src_dir.glob("*") if p.suffix.lower() in (".mp4", ".mov", ".mkv", ".webm", ".m4v", ".jpg", ".jpeg", ".png"))
+    files = sorted(p for p in src_dir.glob("*") if p.suffix.lower() in (".mp4", ".mov", ".mkv", ".webm", ".m4v", ".ogv", ".avi", ".mpg", ".mpeg", ".flv", ".jpg", ".jpeg", ".png"))
     if not files:
         raise StepError("fetch_own", f"no clips in {src_dir}: download the row's Footage Links there first", retry=False)
     cdir = job / "candidates"
     (cdir / "thumbs").mkdir(parents=True, exist_ok=True)
-    pieces, k = [], 0
+    pieces, k, low = [], 0, []
     for f in files:
         info = probe(f)
         if not info["has_video"]:
+            continue
+        if info["width"] < 960:   # upscaled to 1080p it looks soft and cheap: quality first
+            low.append(f"{f.name} ({info['width']}x{info['height']})")
             continue
         if info["is_image"]:
             k += 1
@@ -473,7 +476,8 @@ def mode_own(a):
                                "author": "", "page": ""})
                 t += d + 0.2
     if not pieces:
-        raise StepError("fetch_own", "the own clips gave no usable pieces (each needs 2 s or more)", retry=False)
+        raise StepError("fetch_own", "the own clips gave no usable pieces (each needs 2 s or more and 960 px wide)"
+                                     + (f"; too small: {low}" if low else ""), retry=False)
     for pc in pieces:
         tp = cdir / "thumbs" / f"own_{pc['oid']}.jpg"
         run(["ffmpeg", "-y", "-v", "error", "-ss", str(pc["start"] + min(1.0, pc["dur"] / 2)), "-i", pc["path"],
@@ -498,7 +502,7 @@ def mode_own(a):
         sp = cdir / f"own_{si // 20 + 1:02d}.jpg"
         img.save(sp, quality=85)
         sheets.append(str(sp))
-    return {"pieces": len(pieces), "sheets": sheets, "next": "use own:oN in picks.json for any shot it fits"}
+    return {"pieces": len(pieces), "sheets": sheets, "skipped_low_res": low, "next": "use own:oN in picks.json for any shot it fits"}
 
 
 # ---------- mode: fetch / auto ----------
