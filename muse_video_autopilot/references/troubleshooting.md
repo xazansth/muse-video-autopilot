@@ -14,11 +14,11 @@
 | `render_shot: ffmpeg failed` | A broken media file | Delete that shot's media file and run fetch again |
 | `render: shot frames != voice frames` | Timeline out of date after the audio changed | Run `plan.py timeline` again |
 | `render_qc: black picture` | A dark or blank source | Replace that shot (pipeline.md review) |
-| `render_qc: length ... vs voice` | Interrupted mux | Delete `out/` and `render/video_noaudio.mp4`, then run render again |
+| `render_qc: length ... vs voice` | voice.mp3 was cut short in download (seen live), or an interrupted mux | Check `probe(voice.mp3)` against the AI33 task. Download it again (`download()` now verifies and resumes), then delete `out/` and `render/video_noaudio.mp4` and render again (segments are kept) |
 | `CERTIFICATE_VERIFY_FAILED` | Outdated CA certificates on the machine | `pip install -U certifi` |
 | `ffmpeg lacks filters` | Minimal ffmpeg build | Install a full ffmpeg build |
 | Run skipped: previous run still working | A run is still going, or one crashed less than 20 h ago | Wait. A stale lock expires after 20 h. To force it, clear `Settings.run_lock` |
 | Upload size mismatch | Interrupted upload | Retried automatically, up to 3 times |
 
 ## Fields to verify on the first live run
-`ai33.py` saves AI33's raw task results in `<job>/state/ai33_*_task.json`. After the first real TTS, check that `voice.mp3` came from the expected field (`metadata.audio_url` or `output_uri`), and see which field holds the transcript. If a name differs, fix `ai33.py` once (in Setup or when the user asks) and note it in references/ai33-api.md.
+`ai33.py` saves AI33's raw task results in `<job>/state/ai33_*_task.json`. TTS fields are confirmed (`metadata.audio_url`, `metadata.srt_url`). Speech-to-text and AI image results are not confirmed yet: on their first real use, check the saved JSON, and if a field name differs, fix `ai33.py` once and note it in references/ai33-api.md.

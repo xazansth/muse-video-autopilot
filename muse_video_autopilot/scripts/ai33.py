@@ -123,18 +123,20 @@ def tts(a):
     tid = submit_once(job, "tts", create)
     task = poll(tid, "tts", max_minutes=max(30, len(text) // 2000))
     write_json(job / "state" / "ai33_tts_task.json", task)
-    url = task.get("output_uri") or find_url(task.get("metadata") or {}, "audio", "url", "output")
+    md = task.get("metadata") or {}
+    # verified on the first live run (2026-11-28): metadata.audio_url = audio, metadata.srt_url / json_url = transcript
+    url = md.get("audio_url") or task.get("output_uri")
     if not url:
-        raise StepError("tts", "task done but no audio URL found (see state/ai33_tts_task.json)", retry=False)
+        raise StepError("tts", "task done but no metadata.audio_url (see state/ai33_tts_task.json)", retry=False)
     download(url, job / "voice.mp3", "tts")
     p = probe(job / "voice.mp3")
     if not p["has_audio"] or p["duration"] < 5:
         forget(job, "tts")
         raise StepError("tts", f"voice.mp3 is not valid audio (duration {p['duration']:.1f}s)")
-    tr = find_url(task.get("metadata") or {}, "srt", "transcript", "subtitle", "alignment", "timestamp")
+    tr = md.get("srt_url") or md.get("json_url")
     tr_file = None
     if tr:
-        ext = ".srt" if ".srt" in tr.split("?")[0] else ".json"
+        ext = ".srt" if tr == md.get("srt_url") else ".json"
         try:
             tr_file = str(download(tr, job / f"transcript{ext}", "tts"))
         except StepError as e:

@@ -1,6 +1,6 @@
 # AI33 (OpenSpeaker) API: the parts this skill uses
 
-Source: the AI33 API documentation the user pasted on 2026-11-28. Fields marked **VERIFY** are not spelled out in the docs and must be confirmed by the first live test before the skill relies on them.
+Source: the AI33 API documentation the user pasted on 2026-11-28. TTS result fields were confirmed on the first live run. Speech-to-text and image result fields are still unconfirmed: `ai33.py` saves the raw task JSON in `state/` for checking.
 
 - Base URL: `https://api.ai33.pro`
 - Auth header: `xi-api-key: <KEY>`. v3 also accepts `Authorization: <KEY>` (raw key, no `Bearer`).
@@ -14,7 +14,7 @@ Source: the AI33 API documentation the user pasted on 2026-11-28. Fields marked 
 - `GET /v3/voices?provider=<elevenlabs|minimax|clone|edge|kokoro|vbee|fishaudio>&search=...&page_size=100`
   → `{ success, data[], pagination }`. The returned `voice_id` is already prefixed.
 - The sheet's voice ID must start with one of `elevenlabs_`, `minimax_`, `clone_`, `edge_`, `kokoro_`, `vbee_`, `fishaudio_`.
-  Preflight checks the prefix and that the voice exists in `/v3/voices` for that provider (**VERIFY**: search by ID).
+  Preflight checks the prefix and that the voice exists in `/v3/voices` for that provider (confirmed live: search by the bare ID finds it).
 
 ## Text to speech (v3, async)
 `POST /v3/text-to-speech` as multipart FormData:
@@ -30,8 +30,8 @@ Source: the AI33 API documentation the user pasted on 2026-11-28. Fields marked 
 
 ## Task polling
 - `GET /v1/task/{task_id}` → `status`: `doing` | `done` | `error`, plus `progress`, `error_message`, `credit_cost`, `metadata`
-- Audio result: `metadata.audio_url` or `output_uri` (**VERIFY** for TTS)
-- Transcript result with `with_transcript=true`: the field name is **VERIFY** (likely an SRT or word-timing URL in `metadata`)
+- TTS result (confirmed live 2026-11-28): audio = `metadata.audio_url`, transcript = `metadata.srt_url` (also `metadata.json_url`). TTS tasks have no top-level `output_uri`
+- The audio CDN can drop a transfer early without an error: `download()` checks `Content-Length` and resumes with a Range request
 - `GET /v1/task/{id}/full`: the full text when `text_truncated` is true
 - Image tasks (v3): `GET /v3/task/{id}` → `data.metadata.result_images[].imageUrl`
 

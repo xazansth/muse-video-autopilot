@@ -183,38 +183,58 @@ def http(url, step, method="GET", headers=None, data=None, auth=None, timeout=60
     raise StepError(step, f"gave up after {tries} tries: {last}")
 
 
-def download(url, dest, step, max_mb=400, timeout=300):
-    """Stream a public URL to dest (no credentials). Size-capped, atomic."""
+def download(url, dest, step, max_mb=400, timeout=300, tries=6):
+    """Stream a public URL to dest (no credentials). Size-capped, atomic.
+    Verifies the byte count against Content-Length and resumes a cut-off transfer with
+    a Range request (found live: a CDN dropped a voice file 2% short with no error)."""
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
+    tmp.unlink(missing_ok=True)
+    expected = None
     delay = 2.0
-    for attempt in range(1, 5):
+    for attempt in range(1, tries + 1):
+        have = tmp.stat().st_size if tmp.exists() else 0
+        hdrs = {"User-Agent": USER_AGENT}
+        if have and expected:
+            hdrs["Range"] = f"bytes={have}-"
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX) as r, open(tmp, "wb") as f:
-                total = 0
-                while True:
-                    chunk = r.read(1 << 20)
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    if total > max_mb * 1024 * 1024:
-                        raise StepError(step, f"download larger than {max_mb} MB: {url[:120]}", retry=False)
-                    f.write(chunk)
+            req = urllib.request.Request(url, headers=hdrs)
+            with urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX) as r:
+                if r.status == 206:
+                    mode = "ab"
+                else:  # full body: start over
+                    mode, have = "wb", 0
+                    cl = r.headers.get("Content-Length")
+                    expected = int(cl) if cl and cl.isdigit() else None
+                with open(tmp, mode) as f:
+                    total = have
+                    while True:
+                        chunk = r.read(1 << 20)
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        if total > max_mb * 1024 * 1024:
+                            raise StepError(step, f"download larger than {max_mb} MB: {url[:120]}", retry=False)
+                        f.write(chunk)
             if total == 0:
-                raise StepError(step, f"empty download: {url[:120]}")
+                raise IOError("empty body")
+            if expected is not None and total != expected:
+                raise IOError(f"got {total} of {expected} bytes")
             os.replace(tmp, dest)
             return dest
         except StepError:
             tmp.unlink(missing_ok=True)
             raise
         except Exception as e:
-            tmp.unlink(missing_ok=True)
-            log(f"download failed ({e}) - retry {attempt}/4")
+            if _is_cert_error(e):
+                tmp.unlink(missing_ok=True)
+                raise StepError(step, f"certificate error downloading {url[:80]}: {e}", retry=False)
+            log(f"download incomplete ({e}) - resume {attempt}/{tries}")
             time.sleep(delay)
-            delay *= 2
-    raise StepError(step, f"could not download {url[:120]}")
+            delay = min(delay * 2, 60)
+    tmp.unlink(missing_ok=True)
+    raise StepError(step, f"could not download {url[:120]} completely")
 
 
 def multipart(fields, files=None):
