@@ -31,9 +31,9 @@ The edit is planned **scene by scene like a documentary editor**: what the viewe
   | `full` | describes, tells the story (most scenes) | – |
   | `stat` | gives a striking number (the number owns the screen, counts up) | `value` (≤14 chars), `label` (≤40) |
   | `list` | starts a numbered item ("the first invention…") | `n`, `title` (≤26), `sub` |
-  | `bullets` | lists 2-4 things (a kit, steps, rules) | `title`, `points` (2-4, ≤48 chars), `at`: one phrase per point from the text, so each point appears when it is said |
+  | `bullets` | lists 2-4 things (a kit, steps, rules) | `title`, `points` (2-4, ≤48 chars), and `card.at`: a **list** with one phrase per point, copied word for word from the scene's text, so each point appears when it is said (e.g. `"at": ["a radio", "a flashlight", "spare batteries"]`) |
   | `frame` | introduces a specific object, person or place to look at closely (picture framed, text beside it) | `kicker`, `title`, `sub` |
-  | `split` | compares two things (then/now, Japan/America, with/without) | `left`, `right` labels; picks.json gives `pick2` for the right side |
+  | `split` | compares two things (then/now, Japan/America, with/without) | `left`, `right` labels; in picks.json `pick` fills the **left** half and `pick2` the **right** half |
   | `quote` | quotes a real, sourced person | `text` (≤160), `who` |
 
   The layout holds for its first few seconds (stat 6 s, list 6.5, frame 8, split 7, quote 9, bullets 12); a longer scene then continues with normal shots.

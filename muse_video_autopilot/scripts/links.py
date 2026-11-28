@@ -32,14 +32,35 @@ def host(url):
     return (m.group(1).lower() if m else "")
 
 
-def ytdlp_cmd():
-    if shutil.which("yt-dlp"):
-        return ["yt-dlp"]
+PYLIB = Path.home() / "workspace" / "video-autopilot" / "tools" / "pylib"   # survives VM restarts
+
+
+def _works(cmd, env=None):
     try:
-        subprocess.run([sys.executable, "-m", "yt_dlp", "--version"], capture_output=True, check=True, timeout=60)
-        return [sys.executable, "-m", "yt_dlp"]
+        subprocess.run(cmd + ["--version"], capture_output=True, check=True, timeout=60, env=env)
+        return True
     except Exception:
-        return None
+        return False
+
+
+def ytdlp_cmd():
+    """find yt-dlp; if missing, install it into the work folder (found live: a VM restart wiped the
+    system-wide copy, and PYTHONNOUSERSITE=1 hides ~/.local). Returns (cmd, env) or (None, None)."""
+    import os
+    if shutil.which("yt-dlp") and _works(["yt-dlp"]):
+        return ["yt-dlp"], None
+    if _works([sys.executable, "-m", "yt_dlp"]):
+        return [sys.executable, "-m", "yt_dlp"], None
+    env = dict(os.environ, PYTHONPATH=str(PYLIB) + os.pathsep + os.environ.get("PYTHONPATH", ""))
+    if not _works([sys.executable, "-m", "yt_dlp"], env):
+        log(f"yt-dlp missing: installing it into {PYLIB}")
+        PYLIB.mkdir(parents=True, exist_ok=True)
+        r = subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "--upgrade", "--target", str(PYLIB), "yt-dlp"],
+                           capture_output=True, text=True, timeout=600)
+        if r.returncode != 0:
+            log("pip failed: " + (r.stderr or "").strip()[-200:])
+            return None, None
+    return ([sys.executable, "-m", "yt_dlp"], env) if _works([sys.executable, "-m", "yt_dlp"], env) else (None, None)
 
 
 def main(a):
@@ -50,7 +71,7 @@ def main(a):
     if not links:
         raise StepError("links", "no http(s) links given", retry=False)
     saved, skipped = [], []
-    ytdlp = None
+    ytdlp, ytenv = None, None
     for i, url in enumerate(links, 1):
         h = host(url)
         if BLOCKED.search(h):
@@ -65,14 +86,15 @@ def main(a):
                 ext = "." + url.lower().split("?")[0].rsplit(".", 1)[1]
                 p = download(url, base.with_suffix(ext), "links", max_mb=400)
             else:
-                ytdlp = ytdlp or ytdlp_cmd()
                 if not ytdlp:
-                    raise StepError("links", "yt-dlp is not installed (pip install yt-dlp)", retry=False)
+                    ytdlp, ytenv = ytdlp_cmd()
+                if not ytdlp:
+                    raise StepError("links", "yt-dlp is missing and could not be installed", retry=True)
                 cmd = ytdlp + ["--no-playlist", "--no-progress", "--restrict-filenames", "--max-filesize", "400M",
                                "-f", "bv*[height<=1080][ext=mp4]+ba/b[height<=1080]/bv*+ba/b", "--merge-output-format", "mp4",
                                "--download-sections", "*0-1200", "-o", str(base) + ".%(ext)s", url]
                 log("run: " + " ".join(cmd[:3]) + " ... " + url)
-                r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3600)
+                r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3600, env=ytenv)
                 got = sorted(dest.glob(base.name + ".*"))
                 got = [g for g in got if g.suffix.lower() in FILE_EXT]
                 if not got:   # (a finished file counts even if yt-dlp exits non-zero on a side step)
