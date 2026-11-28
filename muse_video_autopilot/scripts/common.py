@@ -1,0 +1,232 @@
+"""Shared helpers for the muse_video_autopilot scripts.
+
+Every script prints one final JSON line on stdout: {"ok": true|false, ...}.
+Muse reads that line to decide the next step and never guesses: ok=false
+always carries "error" (what failed) and "step" (where).
+Exit code 0 = ok, 1 = failed, 2 = bad input or setup.
+"""
+import json
+import os
+import random
+import shutil
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+SKILL_DIR = Path(__file__).resolve().parent.parent
+STYLES_DIR = SKILL_DIR / "styles"
+ASSETS_DIR = SKILL_DIR / "assets"
+USER_AGENT = "muse-video-autopilot/1.0 (+https://github.com/xazansth/muse-video-autopilot)"
+
+
+def _ssl_context():
+    import ssl
+    try:
+        import certifi  # present wherever `requests` is installed (Muse has it)
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+SSL_CTX = _ssl_context()
+
+
+def _is_cert_error(e):
+    return "CERTIFICATE_VERIFY_FAILED" in str(e) or "SSLCertVerificationError" in type(getattr(e, "reason", e)).__name__
+
+
+class StepError(Exception):
+    """A failure that ends the current step. `step` says which, `retry` says if trying again later can help."""
+
+    def __init__(self, step, msg, retry=True):
+        super().__init__(msg)
+        self.step, self.msg, self.retry = step, msg, retry
+
+
+def out(ok, **kw):
+    print(json.dumps({"ok": ok, **kw}, ensure_ascii=False))
+    sys.stdout.flush()
+
+
+def main_wrap(fn):
+    """Run fn(); turn every exception into the final JSON line + exit code."""
+    try:
+        res = fn() or {}
+        out(True, **res)
+        sys.exit(0)
+    except StepError as e:
+        out(False, step=e.step, error=e.msg, retry=e.retry)
+        sys.exit(1)
+    except KeyboardInterrupt:
+        out(False, step="interrupted", error="stopped by signal", retry=True)
+        sys.exit(1)
+    except Exception as e:  # unexpected: report it, never hide it
+        out(False, step="unexpected", error=f"{type(e).__name__}: {e}", retry=True)
+        sys.exit(1)
+
+
+def log(msg):
+    print(f"[{time.strftime('%H:%M:%S')}] {msg}", file=sys.stderr)
+    sys.stderr.flush()
+
+
+def read_json(p, default=None):
+    p = Path(p)
+    if not p.exists():
+        if default is not None:
+            return default
+        raise StepError("read", f"missing file: {p}", retry=False)
+    with open(p, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def write_json(p, data):
+    p = Path(p)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(p.suffix + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, p)  # atomic: a crash never leaves half a file
+
+
+def load_style(name):
+    p = STYLES_DIR / f"{name}.json"
+    if not p.exists():
+        have = sorted(x.stem for x in STYLES_DIR.glob("*.json"))
+        raise StepError("style", f"unknown style '{name}'. Available: {', '.join(have)}", retry=False)
+    return read_json(p)
+
+
+# ---------- tools ----------
+
+def need_tool(name):
+    if not shutil.which(name):
+        raise StepError("setup", f"'{name}' is not installed on this computer", retry=False)
+
+
+def run(cmd, step, timeout=None):
+    """Run a command, return stdout. Failure -> StepError with the tail of stderr."""
+    log("run: " + " ".join(str(c) for c in cmd)[:400])
+    try:
+        p = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, timeout=timeout,
+                           encoding="utf-8", errors="replace")
+    except subprocess.TimeoutExpired:
+        raise StepError(step, f"timed out after {timeout}s: {cmd[0]}")
+    if p.returncode != 0:
+        tail = "\n".join((p.stderr or "").strip().splitlines()[-6:])
+        raise StepError(step, f"{Path(str(cmd[0])).name} failed ({p.returncode}): {tail}")
+    return p.stdout
+
+
+def probe(path):
+    """ffprobe a media file -> {duration, width, height, has_video, has_audio}. Raises if unreadable."""
+    path = Path(path)
+    if not path.exists() or path.stat().st_size == 0:
+        raise StepError("probe", f"file missing or empty: {path.name}")
+    raw = run(["ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", str(path)],
+              "probe", timeout=120)
+    d = json.loads(raw)
+    v = next((s for s in d.get("streams", []) if s.get("codec_type") == "video"), None)
+    a = next((s for s in d.get("streams", []) if s.get("codec_type") == "audio"), None)
+    dur = float(d.get("format", {}).get("duration") or (v or a or {}).get("duration") or 0)
+    return {"duration": dur, "vduration": float((v or {}).get("duration") or dur),
+            "width": int(v["width"]) if v else 0, "height": int(v["height"]) if v else 0,
+            "has_video": v is not None, "has_audio": a is not None,
+            "is_image": bool(v) and (d.get("format", {}).get("format_name", "") in ("image2", "png_pipe", "jpeg_pipe", "webp_pipe")
+                                     or path.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"))}
+
+
+# ---------- http ----------
+
+def http(url, step, method="GET", headers=None, data=None, auth=None, timeout=60, tries=5, want="json"):
+    """HTTP with retries on 429/5xx/network errors (honours Retry-After).
+    auth = connector name (e.g. "custom.ai33") -> the key is added by creds.py.
+    want = "json" | "bytes" | "response"."""
+    from creds import authorize  # local import: creds may need the Muse runtime
+    hdrs = {"User-Agent": USER_AGENT, **(headers or {})}
+    delay = 2.0
+    last = ""
+    for attempt in range(1, tries + 1):
+        req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+        if auth:
+            req = authorize(req, auth)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX) as r:
+                body = r.read()
+                if want == "bytes":
+                    return body
+                if want == "response":
+                    return r, body
+                return json.loads(body.decode("utf-8") or "null")
+        except urllib.error.HTTPError as e:
+            body = e.read()[:600].decode("utf-8", "replace")
+            last = f"HTTP {e.code} from {urllib.parse.urlsplit(url).netloc}: {body}"
+            if e.code == 429 or e.code >= 500:
+                ra = e.headers.get("Retry-After")
+                wait = float(ra) if ra and ra.replace(".", "", 1).isdigit() else delay
+                log(f"{last[:160]} - retry {attempt}/{tries} in {wait:.0f}s")
+                time.sleep(wait + random.uniform(0, 1.5))
+                delay = min(delay * 2, 120)
+                continue
+            raise StepError(step, last, retry=e.code in (408, 409))
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
+            last = f"network error to {urllib.parse.urlsplit(url).netloc}: {e}"
+            if _is_cert_error(e):  # will not fix itself by waiting
+                raise StepError(step, last + " (this computer's CA certificates need updating)", retry=False)
+            log(f"{last} - retry {attempt}/{tries}")
+            time.sleep(delay + random.uniform(0, 1.5))
+            delay = min(delay * 2, 120)
+    raise StepError(step, f"gave up after {tries} tries: {last}")
+
+
+def download(url, dest, step, max_mb=400, timeout=300):
+    """Stream a public URL to dest (no credentials). Size-capped, atomic."""
+    dest = Path(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    delay = 2.0
+    for attempt in range(1, 5):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX) as r, open(tmp, "wb") as f:
+                total = 0
+                while True:
+                    chunk = r.read(1 << 20)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > max_mb * 1024 * 1024:
+                        raise StepError(step, f"download larger than {max_mb} MB: {url[:120]}", retry=False)
+                    f.write(chunk)
+            if total == 0:
+                raise StepError(step, f"empty download: {url[:120]}")
+            os.replace(tmp, dest)
+            return dest
+        except StepError:
+            tmp.unlink(missing_ok=True)
+            raise
+        except Exception as e:
+            tmp.unlink(missing_ok=True)
+            log(f"download failed ({e}) - retry {attempt}/4")
+            time.sleep(delay)
+            delay *= 2
+    raise StepError(step, f"could not download {url[:120]}")
+
+
+def multipart(fields, files=None):
+    """Build a multipart/form-data body. fields: {name: str}, files: {name: (filename, bytes, mime)}."""
+    boundary = "----mva" + "".join(random.choice("0123456789abcdef") for _ in range(24))
+    parts = []
+    for k, v in fields.items():
+        if v is None:
+            continue
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode("utf-8"))
+    for k, (fn, data, mime) in (files or {}).items():
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"; filename="{fn}"\r\n'
+                     f'Content-Type: {mime}\r\n\r\n'.encode("utf-8") + data + b"\r\n")
+    parts.append(f"--{boundary}--\r\n".encode("utf-8"))
+    return b"".join(parts), f"multipart/form-data; boundary={boundary}"

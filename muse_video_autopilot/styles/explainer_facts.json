@@ -1,0 +1,16 @@
+{
+  "name": "explainer_facts",
+  "label": "Explainer / Facts",
+  "description": "Bright and punchy: quick cuts, lively footage, big bold numbers and keywords centred on screen.",
+  "pace": {"min_shot_s": 2.5, "max_shot_s": 4.5},
+  "video_share": 0.75,
+  "sources": ["pexels", "pixabay", "wikimedia", "archive"],
+  "grade": {"contrast": 1.06, "brightness": 0.02, "saturation": 1.15, "gamma": 1.0, "sepia": 0, "grain": 0, "vignette": 0},
+  "motion": {"zoom": 0.09, "pan": true},
+  "transition": {"type": "cut", "dur": 0},
+  "text": {"font": "Oswald.ttf", "size": 96, "color": "#FFD400", "border": 5, "border_color": "#000000",
+           "position": "center", "uppercase": true, "show_s": 2.0},
+  "music": {"mood_prompt": "upbeat light electronic background music, curious and positive, steady beat, no vocals", "volume_db": -20},
+  "ai_image_prompt": "Clean, bright, modern illustration-like photograph, vivid colours, simple composition, no text:",
+  "planner_hint": "Show exactly the thing being said, literally. Short concrete queries ('honeybee close up', 'stock market screen'). Pop text = the number or the one keyword of the line ('3 BILLION', 'WHY?')."
+}

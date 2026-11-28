@@ -1,0 +1,16 @@
+{
+  "name": "business_biography",
+  "label": "Business / Biography",
+  "description": "Clean and confident: steady corporate and city footage, neutral grade, navy lower-third labels.",
+  "pace": {"min_shot_s": 3.5, "max_shot_s": 6.5},
+  "video_share": 0.7,
+  "sources": ["pexels", "pixabay", "wikimedia", "archive"],
+  "grade": {"contrast": 1.05, "brightness": 0.0, "saturation": 0.95, "gamma": 1.0, "sepia": 0, "grain": 0, "vignette": 0.3},
+  "motion": {"zoom": 0.05, "pan": true},
+  "transition": {"type": "fade", "dur": 0.25},
+  "text": {"font": "Inter.ttf", "size": 56, "color": "#FFFFFF", "box": "#0B2545@0.9", "box_pad": 22,
+           "position": "lower_left", "uppercase": false, "show_s": 2.6},
+  "music": {"mood_prompt": "modern inspiring corporate background music, soft piano and light percussion, no vocals", "volume_db": -21},
+  "ai_image_prompt": "Professional editorial business photograph, natural light, modern office or city, no logos, no text:",
+  "planner_hint": "Company HQs, city skylines, factories, products, offices, meetings, money, charts. Real company logos or people only from Wikimedia (public figures' official photos). Pop text = years, sums of money, company or person names."
+}

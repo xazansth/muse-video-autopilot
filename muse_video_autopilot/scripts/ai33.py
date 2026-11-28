@@ -1,0 +1,245 @@
+"""AI33 (api.ai33.pro): preflight, text-to-speech, speech-to-text, AI image, music.
+
+  python3 ai33.py preflight --voice <prefixed voice id>
+  python3 ai33.py tts   --job <job dir> --voice <id> [--speed 1]
+  python3 ai33.py stt   --job <job dir>                 (voice.mp3 -> script.txt, for audio-only rows)
+  python3 ai33.py image --job <job dir> --prompt "..." --out media/s012.png
+  python3 ai33.py music --job <job dir> --prompt "..."  (-> music.mp3, instrumental)
+
+Every create call stores its task_id in <job>/state/ before polling, so a run that restarts
+polls the same task again instead of paying for a new one. The raw task JSON is saved
+next to it (state/*_task.json): the first live run is how the result field names get verified.
+"""
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from common import StepError, download, http, log, main_wrap, multipart, probe, read_json, write_json  # noqa: E402
+
+API = "https://api.ai33.pro"
+AUTH = "custom.ai33"
+PREFIXES = ("elevenlabs_", "minimax_", "clone_", "edge_", "kokoro_", "vbee_", "fishaudio_")
+
+
+def api(path, step, **kw):
+    return http(API + path, step, auth=AUTH, **kw)
+
+
+def unwrap(resp):
+    if isinstance(resp, dict) and isinstance(resp.get("data"), dict) and "status" in resp["data"]:
+        return resp["data"]
+    return resp
+
+
+def find_url(obj, *want):
+    """First http(s) URL in obj whose key contains one of `want` (searches nested dicts/lists)."""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if isinstance(v, str) and v.startswith("http") and any(w in k.lower() for w in want):
+                return v
+        for v in obj.values():
+            u = find_url(v, *want)
+            if u:
+                return u
+    elif isinstance(obj, list):
+        for v in obj:
+            u = find_url(v, *want)
+            if u:
+                return u
+    return None
+
+
+def poll(task_id, step, v3=False, max_minutes=120, every=6):
+    path = f"/v3/task/{task_id}" if v3 else f"/v1/task/{task_id}"
+    t0 = time.time()
+    last_progress = None
+    while True:
+        t = unwrap(api(path, step))
+        status = (t or {}).get("status")
+        if status == "done":
+            return t
+        if status == "error":
+            raise StepError(step, f"AI33 task {task_id} failed: {t.get('error_message') or 'no message'}")
+        if t.get("progress") != last_progress:
+            last_progress = t.get("progress")
+            log(f"{step}: task {task_id[:8]} {status} {last_progress}%")
+        if time.time() - t0 > max_minutes * 60:
+            raise StepError(step, f"AI33 task {task_id} still '{status}' after {max_minutes} min")
+        time.sleep(every)
+
+
+def submit_once(job, kind, create):
+    """Return a task_id for `kind`, re-using a stored one (no double charge after a restart)."""
+    st = Path(job) / "state" / f"ai33_{kind}.json"
+    saved = read_json(st, default={})
+    if saved.get("task_id") and time.time() - saved.get("at", 0) < 48 * 3600:
+        log(f"{kind}: re-using task {saved['task_id']}")
+        return saved["task_id"]
+    resp = create()
+    tid = (resp or {}).get("task_id") or ((resp or {}).get("data") or {}).get("task_id")
+    if not (resp or {}).get("success", True) or not tid:
+        raise StepError(kind, f"AI33 did not accept the request: {json.dumps(resp)[:300]}")
+    write_json(st, {"task_id": tid, "at": time.time()})
+    return tid
+
+
+def forget(job, kind):
+    (Path(job) / "state" / f"ai33_{kind}.json").unlink(missing_ok=True)
+
+
+# ---------- commands ----------
+
+def preflight(a):
+    if not a.voice or not a.voice.startswith(PREFIXES):
+        raise StepError("voice", f"voice id '{a.voice}' must start with one of: {', '.join(PREFIXES)}", retry=False)
+    api("/v1/health-check", "health")
+    credits = api("/v1/credits", "credits")
+    provider = a.voice.split("_", 1)[0]
+    bare = a.voice.split("_", 1)[1]
+    found = False
+    try:
+        res = api(f"/v3/voices?provider={provider}&search={bare}&page_size=100", "voice")
+        found = any(v.get("voice_id") == a.voice for v in (res or {}).get("data", []))
+    except StepError as e:
+        log(f"voice lookup failed ({e.msg}), will rely on the TTS call")
+    return {"credits": credits, "voice_found": found,
+            "note": "" if found else "voice not found by search: TTS will confirm it (a wrong id fails there)"}
+
+
+def tts(a):
+    job = Path(a.job)
+    text = (job / "script.txt").read_text(encoding="utf-8").strip()
+    if len(text.split()) < 20:
+        raise StepError("tts", "script.txt has fewer than 20 words", retry=False)
+
+    def create():
+        body, ctype = multipart({"text": text, "voice_id": a.voice, "speed": str(a.speed),
+                                 "with_transcript": "true", "file_name": job.name + "_voice"})
+        return api("/v3/text-to-speech", "tts", method="POST", data=body, headers={"Content-Type": ctype}, timeout=180)
+
+    tid = submit_once(job, "tts", create)
+    task = poll(tid, "tts", max_minutes=max(30, len(text) // 2000))
+    write_json(job / "state" / "ai33_tts_task.json", task)
+    url = task.get("output_uri") or find_url(task.get("metadata") or {}, "audio", "url", "output")
+    if not url:
+        raise StepError("tts", "task done but no audio URL found (see state/ai33_tts_task.json)", retry=False)
+    download(url, job / "voice.mp3", "tts")
+    p = probe(job / "voice.mp3")
+    if not p["has_audio"] or p["duration"] < 5:
+        forget(job, "tts")
+        raise StepError("tts", f"voice.mp3 is not valid audio (duration {p['duration']:.1f}s)")
+    tr = find_url(task.get("metadata") or {}, "srt", "transcript", "subtitle", "alignment", "timestamp")
+    tr_file = None
+    if tr:
+        ext = ".srt" if ".srt" in tr.split("?")[0] else ".json"
+        try:
+            tr_file = str(download(tr, job / f"transcript{ext}", "tts"))
+        except StepError as e:
+            log(f"transcript download failed, timing falls back to word counts: {e.msg}")
+    words = len(text.split())
+    wpm = words / (p["duration"] / 60)
+    return {"audio": str(job / "voice.mp3"), "duration": round(p["duration"], 2), "words": words,
+            "words_per_minute": round(wpm), "transcript": tr_file, "credit_cost": task.get("credit_cost")}
+
+
+def stt(a):
+    job = Path(a.job)
+    audio = job / "voice.mp3"
+    p = probe(audio)
+    if not p["has_audio"]:
+        raise StepError("stt", "voice.mp3 has no audio stream", retry=False)
+
+    def create():
+        body, ctype = multipart({}, {"file": ("voice.mp3", audio.read_bytes(), "audio/mpeg")})
+        return api("/v1/task/speech-to-text", "stt", method="POST", data=body, headers={"Content-Type": ctype}, timeout=600)
+
+    tid = submit_once(job, "stt", create)
+    task = poll(tid, "stt", max_minutes=60)
+    write_json(job / "state" / "ai33_stt_task.json", task)
+    md = task.get("metadata") or {}
+    cand = md.get("text") or task.get("text")
+    text = cand if isinstance(cand, str) else None
+    if task.get("text_truncated"):
+        text = (api(f"/v1/task/{tid}/full", "stt") or {}).get("text") or text
+    if not text:
+        u = find_url(md, "text", "transcript", "json", "srt", "output")
+        if u:
+            raw = http(u, "stt", want="bytes").decode("utf-8", "replace")
+            try:
+                j = json.loads(raw)
+                text = j.get("text") if isinstance(j, dict) else None
+            except ValueError:
+                text = "\n".join(l for l in raw.splitlines() if l.strip() and not l.strip().isdigit() and "-->" not in l)
+    if not text or len(text.split()) < 20:
+        raise StepError("stt", "speech-to-text returned no usable text (see state/ai33_stt_task.json)", retry=False)
+    (job / "script.txt").write_text(text.strip() + "\n", encoding="utf-8")
+    return {"script": str(job / "script.txt"), "words": len(text.split()), "duration": round(p["duration"], 2)}
+
+
+def image(a):
+    job = Path(a.job)
+    out = job / a.out
+    if out.exists():
+        return {"image": str(out), "reused": True}
+    kind = "img_" + out.stem
+
+    def create():
+        body = json.dumps({"prompt": a.prompt[:4900], "resolution": "1K", "aspect_ratio": "16:9",
+                           "generations_count": 1}).encode()
+        return api("/v3/image", "ai_image", method="POST", data=body, headers={"Content-Type": "application/json"})
+
+    tid = submit_once(job, kind, create)
+    task = poll(tid, "ai_image", v3=True, max_minutes=20, every=5)
+    imgs = ((task.get("metadata") or {}).get("result_images") or [])
+    if not imgs or not imgs[0].get("imageUrl"):
+        raise StepError("ai_image", f"image task done without result_images: {json.dumps(task)[:300]}")
+    download(imgs[0]["imageUrl"], out, "ai_image")
+    probe(out)
+    return {"image": str(out)}
+
+
+def music(a):
+    job = Path(a.job)
+    out = job / "music.mp3"
+    if out.exists():
+        return {"music": str(out), "reused": True}
+
+    def create():
+        body = json.dumps({"create_mode": "simple", "gpt_description_prompt": a.prompt[:500],
+                           "make_instrumental": True}).encode()
+        return api("/v1s/task/music-generation", "music", method="POST", data=body, headers={"Content-Type": "application/json"})
+
+    tid = submit_once(job, "music", create)
+    task = poll(tid, "music", max_minutes=20, every=8)
+    write_json(job / "state" / "ai33_music_task.json", task)
+    url = (task.get("metadata") or {}).get("audio_url") or task.get("output_uri")
+    if not url:
+        raise StepError("music", "music task done without audio_url", retry=False)
+    download(url, out, "music")
+    p = probe(out)
+    if not p["has_audio"]:
+        raise StepError("music", "music.mp3 has no audio")
+    return {"music": str(out), "duration": round(p["duration"], 1)}
+
+
+def cli():
+    ap = argparse.ArgumentParser()
+    sp = ap.add_subparsers(dest="cmd", required=True)
+    x = sp.add_parser("preflight"); x.add_argument("--voice", required=True)
+    x = sp.add_parser("tts"); x.add_argument("--job", required=True); x.add_argument("--voice", required=True)
+    x.add_argument("--speed", type=float, default=1.0)
+    x = sp.add_parser("stt"); x.add_argument("--job", required=True)
+    x = sp.add_parser("image"); x.add_argument("--job", required=True); x.add_argument("--prompt", required=True)
+    x.add_argument("--out", required=True)
+    x = sp.add_parser("music"); x.add_argument("--job", required=True); x.add_argument("--prompt", required=True)
+    a = ap.parse_args()
+    if a.cmd == "tts" and not 0.5 <= a.speed <= 1.5:
+        raise StepError("tts", "speed must be 0.5-1.5", retry=False)
+    return {"preflight": preflight, "tts": tts, "stt": stt, "image": image, "music": music}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    main_wrap(cli)

@@ -1,0 +1,16 @@
+{
+  "name": "history_documentary",
+  "label": "History Documentary",
+  "description": "Warm, aged look: slow push-ins on archive photos, maps and old film, soft dips to black, serif title cards.",
+  "pace": {"min_shot_s": 4, "max_shot_s": 8},
+  "video_share": 0.35,
+  "sources": ["wikimedia", "archive", "pexels", "pixabay"],
+  "grade": {"contrast": 1.06, "brightness": -0.02, "saturation": 0.8, "gamma": 1.0, "sepia": 0.35, "grain": 7, "vignette": 0.55},
+  "motion": {"zoom": 0.07, "pan": true},
+  "transition": {"type": "fade", "dur": 0.45},
+  "text": {"font": "PlayfairDisplay.ttf", "size": 66, "color": "#F3E6C8", "box": "#000000@0.45", "box_pad": 26,
+           "position": "lower_left", "uppercase": false, "show_s": 2.8},
+  "music": {"mood_prompt": "slow reflective orchestral documentary score, strings and piano, no vocals", "volume_db": -21},
+  "ai_image_prompt": "Historically accurate, photorealistic archival-style photograph, natural light, no text, no logos:",
+  "planner_hint": "Prefer concrete historical nouns: the place, the person, the object, the year's artefacts. Add 'map', 'old photograph', 'engraving', 'ruins' where it fits. Pop text = place names, years, names of people."
+}

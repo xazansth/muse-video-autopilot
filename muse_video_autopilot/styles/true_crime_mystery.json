@@ -1,0 +1,17 @@
+{
+  "name": "true_crime_mystery",
+  "label": "True Crime / Mystery",
+  "description": "Dark, cold, desaturated: slow creeping zooms, deep vignette, typewriter evidence labels, quick dips to black.",
+  "pace": {"min_shot_s": 3.5, "max_shot_s": 7},
+  "video_share": 0.6,
+  "sources": ["pexels", "pixabay", "archive", "wikimedia"],
+  "grade": {"contrast": 1.12, "brightness": -0.05, "saturation": 0.55, "gamma": 0.95, "sepia": 0, "grain": 9, "vignette": 0.75,
+            "extra": "colorbalance=rs=-0.05:bs=0.07:rm=-0.03:bm=0.04"},
+  "motion": {"zoom": 0.05, "pan": false},
+  "transition": {"type": "fade", "dur": 0.3},
+  "text": {"font": "SpecialElite.ttf", "size": 58, "color": "#EDEDED", "box": "#7A0000@0.85", "box_pad": 20,
+           "position": "top_left", "uppercase": true, "show_s": 2.6},
+  "music": {"mood_prompt": "dark ambient tension underscore, low drones, subtle pulse, mysterious, no vocals", "volume_db": -22},
+  "ai_image_prompt": "Moody cinematic photograph, night, low key lighting, film noir atmosphere, no people's faces in focus, no text:",
+  "planner_hint": "Use atmosphere and objects, not real victims' faces: empty streets at night, police tape, old house, forest path, documents, phone, car headlights, courtroom. Pop text = dates, places, key facts (e.g. 'MISSING: 1987')."
+}

@@ -1,0 +1,133 @@
+"""Check this computer can run the pipeline, and measure render speed.
+
+  python3 selftest.py            offline: tools, fonts, styles, and a 12-second test render
+  python3 selftest.py --live     plus the API connectors (AI33, Pexels, Pixabay, Wikimedia)
+
+Prints one JSON line: {"ok":..., "checks": {...}, "render_speed": seconds of work per second of video}.
+ok is false if anything REQUIRED fails. Optional sources that fail are reported but don't fail it.
+"""
+import argparse
+import json
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import creds  # noqa: E402
+from common import ASSETS_DIR, STYLES_DIR, StepError, http, main_wrap, run  # noqa: E402
+
+REQ_STYLE_KEYS = {"name", "label", "description", "pace", "video_share", "sources", "grade", "motion",
+                  "transition", "text", "music", "ai_image_prompt", "planner_hint"}
+
+
+def check(name, fn, checks, required=True):
+    try:
+        checks[name] = {"ok": True, "info": fn()}
+    except StepError as e:
+        checks[name] = {"ok": False, "required": required, "error": e.msg}
+    except Exception as e:
+        checks[name] = {"ok": False, "required": required, "error": f"{type(e).__name__}: {e}"}
+
+
+def tools():
+    if sys.version_info < (3, 9):
+        raise StepError("python", "Python 3.9+ needed")
+    for t in ("ffmpeg", "ffprobe"):
+        if not shutil.which(t):
+            raise StepError("tools", f"{t} not installed")
+    v = run(["ffmpeg", "-hide_banner", "-filters"], "tools")
+    missing = [f for f in ("zoompan", "drawtext", "sidechaincompress", "loudnorm", "blackdetect", "vignette", "colorbalance")
+               if f" {f} " not in v]
+    if missing:
+        raise StepError("tools", f"ffmpeg lacks filters: {', '.join(missing)}")
+    return run(["ffmpeg", "-version"], "tools").splitlines()[0]
+
+
+def styles():
+    names = []
+    for p in sorted(STYLES_DIR.glob("*.json")):
+        s = json.loads(p.read_text(encoding="utf-8"))
+        miss = REQ_STYLE_KEYS - set(s)
+        if miss:
+            raise StepError("styles", f"{p.name} missing {sorted(miss)}")
+        if s["name"] != p.stem:
+            raise StepError("styles", f"{p.name}: name must be '{p.stem}'")
+        if not (ASSETS_DIR / "fonts" / s["text"]["font"]).exists():
+            raise StepError("styles", f"{p.name}: font {s['text']['font']} missing")
+        names.append(s["name"])
+    if not names:
+        raise StepError("styles", "no styles")
+    return names
+
+
+def test_render():
+    here = Path(__file__).resolve().parent
+    with tempfile.TemporaryDirectory() as d:
+        job = Path(d)
+        (job / "media").mkdir()
+        run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=200:duration=12", "-c:a", "libmp3lame",
+             str(job / "voice.mp3")], "selftest")
+        run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=1", "-frames:v", "1",
+             str(job / "media" / "s0001_0.jpg")], "selftest")
+        run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=30", "-t", "8",
+             "-c:v", "libx264", str(job / "media" / "s0002_0.src.mp4")], "selftest")
+        tl = {"duration": 12.0, "timing_source": "test", "style": "history_documentary", "scenes": [
+            {"id": 1, "start": 0, "end": 6, "dur": 6, "text": "a", "queries": ["x"], "pop_text": "Self test", "visual": "",
+             "shots": [{"start": 0, "end": 6, "dur": 6}]},
+            {"id": 2, "start": 6, "end": 12, "dur": 6, "text": "b", "queries": ["x"], "pop_text": "", "visual": "",
+             "shots": [{"start": 6, "end": 12, "dur": 6}]}]}
+        (job / "timeline.json").write_text(json.dumps(tl))
+        (job / "media.json").write_text(json.dumps({"shots": {"s0001_0": {"file": "s0001_0.jpg"},
+                                                              "s0002_0": {"file": "s0002_0.src.mp4"}}}))
+        t0 = time.time()
+        out = run([sys.executable, str(here / "render.py"), "--job", str(job), "--style", "history_documentary"],
+                  "selftest", timeout=1800)
+        took = time.time() - t0
+        res = json.loads(out.strip().splitlines()[-1])
+        if not res.get("ok"):
+            raise StepError("selftest", f"test render failed: {res.get('error')}")
+        return {"seconds": round(took, 1), "render_speed": round(took / 12.0, 2)}
+
+
+def live(checks):
+    check("ai33", lambda: (http("https://api.ai33.pro/v1/health-check", "ai33", auth="custom.ai33"),
+                           http("https://api.ai33.pro/v1/credits", "ai33", auth="custom.ai33"))[1], checks, required=True)
+    if creds.available("custom.pexels"):
+        check("pexels", lambda: len(http("https://api.pexels.com/videos/search?query=ocean&per_page=1", "pexels",
+                                         auth="custom.pexels").get("videos", [])), checks, required=False)
+    else:
+        checks["pexels"] = {"ok": False, "required": False, "error": "no key (optional)"}
+    if creds.available("custom.pixabay"):
+        check("pixabay", lambda: http("https://pixabay.com/api/?q=ocean&per_page=3", "pixabay",
+                                      auth="custom.pixabay").get("totalHits"), checks, required=False)
+    else:
+        checks["pixabay"] = {"ok": False, "required": False, "error": "no key (optional)"}
+    check("wikimedia", lambda: bool(http("https://commons.wikimedia.org/w/api.php?action=query&format=json&meta=siteinfo",
+                                         "wikimedia")), checks, required=False)
+    check("internet_archive", lambda: bool(http("https://archive.org/advancedsearch.php?q=title%3Aocean&fl%5B%5D=identifier"
+                                                "&rows=1&output=json", "archive")), checks, required=False)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--live", action="store_true")
+    a = ap.parse_args()
+    checks = {}
+    check("tools", tools, checks)
+    check("styles", styles, checks)
+    if checks["tools"]["ok"] and checks["styles"]["ok"]:
+        check("render", test_render, checks)
+    if a.live:
+        live(checks)
+    failed = [k for k, v in checks.items() if not v["ok"] and v.get("required", True)]
+    speed = (checks.get("render", {}).get("info") or {}).get("render_speed")
+    if failed:
+        raise StepError("selftest", "required checks failed: " + "; ".join(f"{k}: {checks[k]['error']}" for k in failed)
+                        + " | " + json.dumps(checks)[:1500], retry=False)
+    return {"checks": checks, "render_speed": speed}
+
+
+if __name__ == "__main__":
+    main_wrap(main)
