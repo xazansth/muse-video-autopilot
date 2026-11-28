@@ -41,8 +41,9 @@ When `footage_ranking` = `on`:
    - **7-8:** clearly the right subject or era
    - **6:** related and acceptable
    - **≤5:** wrong country, era or person, a watermark or logo burned in, big foreign text, a low-quality or blurry image, gore or nudity. Don't pick it.
-   Prefer VIDEO over PHOTO when both fit equally. Avoid picking near-identical images for neighbouring shots. A `pick` of `null` (or a score below 6) makes the fetcher search again automatically for that shot.
-3. `fetch_media.py … --mode fetch` downloads the picks (backups if a pick fails) and checks every file.
+   Prefer VIDEO over PHOTO when both fit equally. Avoid picking near-identical images for neighbouring shots.
+3. **Round 2 for shots with no good pick** (pick `null` or score below 6). Don't leave them to the fetcher: its automatic search picks blind (live, 5 of 66 blind picks in a 20-minute video showed the wrong thing: a zombie hand, an oden pot, a soap bubble). Write `requery.json` = `{"<shot>": ["<new query>", …]}` with 2-4 **new, more visual** queries per shot: describe what can be filmed (e.g. "hands holding heat pack snow", not "kairo history"), and widen to a related subject when the exact one has no footage. Run `fetch_media.py … --mode candidates --requery requery.json --per-shot <n>`, look at every `candidates/retry_NN.jpg` (new candidates are numbered after the old ones), and update those shots in picks.json. One round 2 only.
+4. `fetch_media.py … --mode fetch` downloads the picks (backups if a pick fails) and checks every file. Shots still without a pick are searched automatically and listed in `auto_filled`; the review checks each of them.
 When `footage_ranking` = `off`, run only `--mode auto`.
 
 **Other outcomes:**
@@ -60,7 +61,7 @@ The renderer adds, by itself:
 - **Audio:** the music, ducked under the voice, and the whole mix normalised to -14 LUFS.
 
 ## Visual review (after render, before upload)
-1. `review_sheet.py --job <dir>`: labelled contact sheets in `review/sheet_NN.jpg` (each tile = time + shot id; 16 frames per sheet, about one frame every 28 s on long videos). Look at every sheet.
+1. `review_sheet.py --job <dir>`: contact sheets in `review/sheet_NN.jpg` with one frame from the middle of **every** shot (each tile = time + shot id, 16 per sheet; a 20-minute video with 218 shots gives 14 sheets). Shots nobody ranked are labelled **AUTO** in red: check those first. Look at every sheet.
 2. Flag only **clear** problems: the wrong subject, a burned-in watermark or logo, dominant foreign text, gore or nudity, a black or blank frame, or on-screen text that is cut off or overlaps other text.
 3. For a bad shot: delete `media/<shot>.*` (not the `.prep.jpg` of other shots), and in picks.json choose another candidate (or change the scene's queries and set its pick to null). Run fetch `--mode fetch`, then render again. Only changed shots re-render. One review round, then move on. Log what changed.
 

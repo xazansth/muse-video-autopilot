@@ -4,9 +4,15 @@
        -> up to N candidates per shot (videos first), thumbnails only, and contact sheets
           candidates/sheet_NN.jpg (rows = shots with their narration, columns = c1..cN).
           Muse looks at every sheet and writes picks.json (format in references/pipeline.md).
+  1b) ... --mode candidates --requery requery.json   (round 2, only when picks has null shots)
+       -> requery.json = {shot_id: [new queries]}: new candidates for just those shots, never
+          re-offering ones already shown, numbered after them, on sheets candidates/retry_NN.jpg.
+          Muse ranks them and updates those shots in picks.json.
   2) python3 fetch_media.py --job <dir> --style <style> --visuals <v> --mode fetch [--picks picks.json]
        -> downloads the picked candidates (checked with ffprobe). Shots with no usable pick,
           or the whole job when there is no picks file, fall back to automatic picking.
+          Shots filled that way while a picks file exists are listed in "auto_filled": nobody
+          looked at them, so the review checks each one at full size.
   --mode auto = step 2 without picks (no ranking).
 
 Sources (free to use in monetised videos when credited as recorded):
@@ -318,7 +324,7 @@ def gather(sh, order, style, used, n):
 
 # ---------- mode: candidates ----------
 
-def contact_sheets(job, rows, per_shot):
+def contact_sheets(job, rows, per_shot, prefix="sheet"):
     from PIL import Image, ImageDraw, ImageFont
     fdir = ASSETS_DIR / "fonts"
     f_small = ImageFont.truetype(str(fdir / "Inter.ttf"), 18)
@@ -357,7 +363,7 @@ def contact_sheets(job, rows, per_shot):
                 kind = "VIDEO" if c["kind"] in ("video", "remote_video", "nasa_video") else "PHOTO"
                 d.rectangle([x, y + TH, x + TW, y + TH + 28], fill=(0, 0, 0))
                 d.text((x + 6, y + TH + 3), f"{c['cid']}  {kind}  {c['source']}", font=f_small, fill=(255, 210, 0))
-        p = cdir / f"sheet_{si // PER + 1:02d}.jpg"
+        p = cdir / f"{prefix}_{si // PER + 1:02d}.jpg"
         img.save(p, quality=85)
         sheets.append(str(p))
     return sheets
@@ -367,13 +373,28 @@ def mode_candidates(a):
     job, style, tl, order, shots = setup(a)
     cdir = job / "candidates"
     (cdir / "thumbs").mkdir(parents=True, exist_ok=True)
-    used, rows, table = set(), [], {}
+    requery = read_json(job / a.requery) if a.requery else None
+    table = read_json(job / "candidates.json", default={}) if requery is not None else {}
+    used, rows = set(), []
     for sh in shots:
         if sh["mode"] in ("muse_image", "muse_video", "ai33_image"):
             continue
-        cands = gather(sh, order, style, used, a.per_shot)
+        offered = table.get(sh["sid"], [])
+        if requery is not None:
+            if sh["sid"] not in requery:
+                continue
+            # second round: new queries from Muse, never re-offer what was already rejected
+            qs = [q for q in requery[sh["sid"]] if isinstance(q, str) and q.strip()][:4]
+            if not qs:
+                raise StepError("fetch", f"{a.requery}: {sh['sid']} has no queries", retry=False)
+            sh = {**sh, "scene": {**sh["scene"], "queries": qs}}
+            used_here = used | {c["id"] for c in offered}
+        else:
+            used_here = used
+        cands = gather(sh, order, style, used_here, a.per_shot)
         keep = []
-        for k, c in enumerate(cands, 1):
+        start = len(offered) if requery is not None else 0
+        for k, c in enumerate(cands, start + 1):
             c["cid"] = f"c{k}"
             if c.get("thumb"):
                 try:
@@ -383,13 +404,13 @@ def mode_candidates(a):
             keep.append(c)
         for c in keep[:1]:
             used.add(c["id"])   # spread variety: the first candidate is not offered again
-        table[sh["sid"]] = keep
+        table[sh["sid"]] = offered + keep if requery is not None else keep
         rows.append((sh, keep))
     write_json(job / "candidates.json", table)
-    sheets = contact_sheets(job, rows, a.per_shot)
-    empty = [s for s, c in table.items() if not c]
-    return {"next": "rank", "sheets": sheets, "shots": len(table), "shots_without_candidates": empty,
-            "picks_file": str(job / "picks.json")}
+    sheets = contact_sheets(job, rows, a.per_shot, prefix="retry" if requery is not None else "sheet")
+    empty = [sh["sid"] for sh, c in rows if not c]
+    return {"next": "rank", "sheets": sheets, "shots": len(rows), "shots_without_candidates": empty,
+            "picks_file": str(job / "picks.json"), "round": 2 if requery is not None else 1}
 
 
 # ---------- mode: fetch / auto ----------
@@ -409,7 +430,7 @@ def mode_fetch(a):
             raise StepError("fetch", f"picks.json names candidates that don't exist: {bad[:8]}", retry=False)
 
     ai_used = sum(1 for v in manifest["shots"].values() if v.get("source") == "ai33_image")
-    needs_muse, failed, reused, from_picks = [], [], 0, 0
+    needs_muse, failed, reused, from_picks, auto_filled = [], [], 0, 0, []
     for sh in shots:
         sid, sc, mode = sh["sid"], sh["scene"], sh["mode"]
         have = existing(media_dir, sid)
@@ -450,6 +471,8 @@ def mode_fetch(a):
                 got = get_asset(c, media_dir / sid, sh["dur"])
                 if got:
                     picked = (c, got)
+                    if picks:   # nobody looked at this one: the review must check it at full size
+                        auto_filled.append(sid)
                     break
         if not picked:
             failed.append({"shot": sid, "queries": sc["queries"]})
@@ -458,7 +481,8 @@ def mode_fetch(a):
         used.add(c["id"])
         manifest["shots"][sid] = {"file": got.name, "source": c["id"].split("-")[0], "id": c["id"], "page": c.get("page", ""),
                                   "author": c.get("author", ""), "license": c.get("license", ""),
-                                  "score": p.get("score") if p.get("pick") == c.get("cid") else None}
+                                  "score": p.get("score") if p.get("pick") == c.get("cid") else None,
+                                  "auto": sid in auto_filled}
         write_json(job / "media.json", manifest)
         log(f"{sid}: {c['id']}")
 
@@ -498,7 +522,8 @@ def mode_fetch(a):
     for v in manifest["shots"].values():
         kinds["video" if str(v.get("file", "")).endswith(".mp4") else "image"] += 1
     return {"shots": total, "from_picks": from_picks, "videos": kinds["video"], "images": kinds["image"],
-            "reused_assets": reused, "ai_images": ai_used, "credits": str(job / "CREDITS.md")}
+            "reused_assets": reused, "ai_images": ai_used, "auto_filled": auto_filled,
+            "credits": str(job / "CREDITS.md")}
 
 
 def cli():
@@ -510,6 +535,7 @@ def cli():
     ap.add_argument("--mode", default="auto", choices=["candidates", "fetch", "auto"])
     ap.add_argument("--per-shot", type=int, default=4)
     ap.add_argument("--picks", default="picks.json")
+    ap.add_argument("--requery", help="candidates round 2: JSON {shot_id: [new queries]} for the shots with no good pick")
     ap.add_argument("--ai-images-max", type=int, default=10)
     a = ap.parse_args()
     if not 2 <= a.per_shot <= 6:

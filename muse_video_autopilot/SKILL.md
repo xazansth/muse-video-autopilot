@@ -75,13 +75,13 @@ Before each step: `Status`=`RUNNING`, `Step`=<step>, `Updated At`=now, and the D
 Resolve per row (row value → Settings default): style, minutes, visuals, music, sfx, captions, voice. `captions`=`style` uses the style's `captions_default`.
 
 1. **inputs**: job folder. Script cell: text → `script.txt`, or a Docs/Drive link → read it → `script.txt`. An unreadable link → `ERROR` "can't open the Script link". Audio cell: download → `ffmpeg -i <file> -ac 1 -ar 44100 -b:a 160k voice.mp3` → must have audio and last over 10 s.
-2. **script** (no Script and no Audio): script-guide.md, research included → `sources.md`, then `script.txt` → `plan.py check-script --job <dir> --minutes <m>`, fixing until ok (max 3). Script given: clean it, then `plan.py check-script --job <dir>`.
+2. **script** (no Script and no Audio): script-guide.md, research included → `sources.md`, then `script.txt` → `plan.py check-script --job <dir> --minutes <m> --voice <voice> --speed <voice_speed>` (sized to the voice's measured pace), fixing until ok (max 3). Script given: clean it, then `plan.py check-script --job <dir>`.
 3. **voice**: audio given and no script → `ai33.py stt`. No audio → `ai33.py preflight --voice <id>` then `ai33.py tts --job <dir> --voice <id> --speed <s>` (it writes `transcript.srt` too).
 4. **plan**: write `plan.json` per pipeline.md (scenes = the script's exact words; concrete queries; `pop_text` + `text_type`; `chapter` titles for videos over 6 min) → `plan.py timeline --job <dir> --style <style>`, fixing until ok (max 3).
-5. **visuals**: with `footage_ranking` = `on`: `fetch_media.py --mode candidates` → look at every `candidates/sheet_NN.jpg` and write `picks.json` (scoring rules in pipeline.md) → `fetch_media.py --mode fetch`. With it `off`: `--mode auto`. Always pass `--job --style --visuals --ai-images-max`. Handle `fetch_needs_muse` and `fetch` failures as in pipeline.md.
+5. **visuals**: with `footage_ranking` = `on`: `fetch_media.py --mode candidates` → look at every `candidates/sheet_NN.jpg` and write `picks.json` (scoring rules in pipeline.md) → for shots with no good pick, round 2 with new queries (`--requery`, pipeline.md) and update picks.json → `fetch_media.py --mode fetch`. With it `off`: `--mode auto`. Always pass `--job --style --visuals --ai-images-max`. Handle `fetch_needs_muse` and `fetch` failures as in pipeline.md.
 6. **music**: as in pipeline.md → `music.mp3` or none.
 7. **render**: `render.py` with the flags in pipeline.md ("Render flags"). It checks its own output (streams, 1920x1080, length = voice ±1 s, no black >2 s) and resumes if stopped.
-8. **review**: the visual review in pipeline.md, one round.
+8. **review**: the visual review in pipeline.md (a frame of every shot, `AUTO` shots first), one round.
 9. **upload**: in `output_folder`, folder `<ID> - <Title>` (strip `/\:*?"<>|`). Upload `out/video.mp4` (resumable), `script.txt`, `voice.mp3`, `CREDITS.md`, and `description.txt` (2-3 sentence summary + a blank line + CREDITS.md). Read each file's size back: it must equal the local size. Retry up to 3 times.
 10. **done**: `Status`=`DONE`, clear `Step`/`Error`, fill `Video Link`, `Folder Link`, `Script File`, `Duration` (mm:ss), `Updated At`. Delete `media/`, `render/` and `candidates/` in the job folder (keep the rest 7 days).
 
@@ -103,4 +103,5 @@ Resolve per row (row value → Settings default): style, minutes, visuals, music
 - Facts in written scripts come only from sources in `sources.md`.
 - Footage only from the sources in `fetch_media.py` or AI-generated as the row asks. Never download from YouTube or sites whose terms forbid it. Every video ships with `CREDITS.md`.
 - Never delete anything in Drive. Never touch rows that are `DONE`, `FAILED` or `SKIP`.
+- Keep every file a run needs (helper scripts, partial picks, downloads) in the job folder or `$WORK`, never in `/tmp`: the computer can restart mid-run and `/tmp` is wiped (seen live). Scripts resume from what is in the job folder.
 - Don't edit the skill's files by hand. Fixes come from GitHub through `update.py`. If a script is broken, report it with the exact error.

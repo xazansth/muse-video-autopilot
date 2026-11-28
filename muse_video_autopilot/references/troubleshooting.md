@@ -15,6 +15,10 @@
 | `render: shot frames != voice frames` | Timeline out of date after the audio changed | Run `plan.py timeline` again |
 | `render_qc: black picture` | A dark or blank source | Replace that shot (pipeline.md review) |
 | `render_qc: length ... vs voice` | voice.mp3 was cut short in download (seen live), or an interrupted mux | Check `probe(voice.mp3)` against the AI33 task. Download it again (`download()` now verifies and resumes), then delete `out/` and `render/video_noaudio.mp4` and render again (segments are kept) |
+| `could not download https://cdn.ai33.pro/... completely` | AI33's CDN cuts large files (voice, music) part-way: seen on every long run | `download()` now uses curl with resume (`-C -`) when curl is installed. Run the step again: the stored AI33 task id is reused, so nothing is paid twice |
+| Video much shorter than `Minutes` | The voice reads faster than 150 words a minute | `check-script --voice` sizes the script to the pace learned in `$WORK/voice_pace.json`; it improves after each video with that voice |
+| Computer restarted mid-render | Muse's VM was replaced | Run render again with the same flags: finished segments are kept and checked. Anything kept in `/tmp` is gone, so keep helpers in the job folder |
+| Many `null` picks (wrong clips after fetch) | Queries too abstract for stock footage | Round 2 with `--requery` (pipeline.md). The review shows every shot; `AUTO` shots were not ranked |
 | `CERTIFICATE_VERIFY_FAILED` | Outdated CA certificates on the machine | `pip install -U certifi` |
 | `ffmpeg lacks filters` | Minimal ffmpeg build | Install a full ffmpeg build |
 | Run skipped: previous run still working | A run is still going, or one crashed less than 20 h ago | Wait. A stale lock expires after 20 h. To force it, clear `Settings.run_lock` |

@@ -185,14 +185,55 @@ def http(url, step, method="GET", headers=None, data=None, auth=None, timeout=60
     raise StepError(step, f"gave up after {tries} tries: {last}")
 
 
+def _curl_download(url, tmp, step, max_mb, timeout, tries):
+    """curl with resume (-C -). Found live: AI33's CDN cut every large file (voice, music)
+    part-way; urllib's resume stalled at the same byte, a plain Range resume got it in 2s.
+    Returns True when done, False when curl itself is unusable (then urllib takes over)."""
+    delay = 2.0
+    for attempt in range(1, tries + 1):
+        cmd = ["curl", "-sS", "-L", "-f", "-C", "-", "--connect-timeout", "30",
+               "--speed-limit", "4096", "--speed-time", "30", "--max-time", str(max(timeout * 10, 600)),
+               "--max-filesize", str(max_mb * 1024 * 1024), "-A", USER_AGENT,
+               "-w", "%{http_code}", "-o", str(tmp), url]
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=max(timeout * 10, 600) + 60)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            log(f"curl unusable ({e}) - using urllib")
+            return False
+        code = (p.stdout or "").strip()[-3:]
+        if p.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
+            return True
+        if p.returncode == 63:
+            raise StepError(step, f"download larger than {max_mb} MB: {url[:120]}", retry=False)
+        if p.returncode == 22 and code.isdigit() and code != "429" and int(code) < 500 and code != "416":
+            raise StepError(step, f"HTTP {code} downloading {url[:100]}", retry=False)
+        if code == "416" or p.returncode == 33:   # bad resume point / no Range support: start clean
+            tmp.unlink(missing_ok=True)
+        have = tmp.stat().st_size if tmp.exists() else 0
+        log(f"curl exit {p.returncode} (HTTP {code or '?'}), have {have} bytes - resume {attempt}/{tries}")
+        time.sleep(delay + random.uniform(0, 1))
+        delay = min(delay * 2, 30)
+    return None   # tried and failed
+
+
 def download(url, dest, step, max_mb=400, timeout=120, tries=10):
     """Stream a public URL to dest (no credentials). Size-capped, atomic.
-    Verifies the byte count against Content-Length and resumes a cut-off transfer with
-    a Range request (found live: a CDN dropped a voice file 2% short with no error)."""
+    Uses curl with resume when it is installed, else urllib. urllib verifies the byte count
+    against Content-Length and resumes a cut-off transfer with a Range request (found live:
+    a CDN dropped a voice file 2% short with no error)."""
     dest = Path(dest)
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(dest.suffix + ".part")
     tmp.unlink(missing_ok=True)
+    if shutil.which("curl"):
+        done = _curl_download(url, tmp, step, max_mb, timeout, tries)
+        if done:
+            os.replace(tmp, dest)
+            return dest
+        if done is None:
+            tmp.unlink(missing_ok=True)
+            raise StepError(step, f"could not download {url[:120]} completely")
+        tmp.unlink(missing_ok=True)
     expected = None
     delay = 2.0
     for attempt in range(1, tries + 1):
@@ -212,7 +253,7 @@ def download(url, dest, step, max_mb=400, timeout=120, tries=10):
                 with open(tmp, mode) as f:
                     total = have
                     while True:
-                        chunk = r.read(1 << 20)
+                        chunk = r.read(1 << 16)
                         if not chunk:
                             break
                         total += len(chunk)

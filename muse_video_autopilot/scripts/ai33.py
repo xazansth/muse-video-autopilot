@@ -110,6 +110,20 @@ def preflight(a):
             "note": "" if found else "voice not found by search: TTS will confirm it (a wrong id fails there)"}
 
 
+def remember_pace(job, voice, speed, wpm, words):
+    """Learn how fast this voice really reads (seen live: George read 151-171 wpm, not the 150
+    the planner assumed, so a 20-minute script came out at 16 minutes). plan.py check-script
+    --voice uses it to size the next script. Weighted by words, so long scripts count more."""
+    p = job.parent.parent / "voice_pace.json"
+    data = read_json(p, default={})
+    k = f"{voice}@{float(speed):g}"
+    old = data.get(k, {"wpm": 0, "words": 0})
+    total = old["words"] + words
+    data[k] = {"wpm": round((old["wpm"] * old["words"] + wpm * words) / total, 1), "words": total}
+    write_json(p, data)
+    return data[k]["wpm"]
+
+
 def tts(a):
     job = Path(a.job)
     text = (job / "script.txt").read_text(encoding="utf-8").strip()
@@ -144,7 +158,8 @@ def tts(a):
             log(f"transcript download failed, timing falls back to word counts: {e.msg}")
     words = len(text.split())
     wpm = words / (p["duration"] / 60)
-    return {"audio": str(job / "voice.mp3"), "duration": round(p["duration"], 2), "words": words,
+    pace = remember_pace(job, a.voice, a.speed, wpm, words)
+    return {"pace_learned": pace, "audio": str(job / "voice.mp3"), "duration": round(p["duration"], 2), "words": words,
             "words_per_minute": round(wpm), "transcript": tr_file, "credit_cost": task.get("credit_cost")}
 
 

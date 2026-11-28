@@ -2,9 +2,11 @@
 
   python3 review_sheet.py --job <dir> [--per-sheet 16] [--every 0]
 
-Grabs evenly spaced frames by seeking (fast, exact), labels each with its time and shot id,
-and tiles them 4 per row. One sheet per 16 frames: a 2-minute video gives 1 sheet, an
-hour gives about 8 (one frame roughly every 28 s). --every N takes a frame every N seconds.
+Grabs one frame from the middle of EVERY shot in timeline.json by seeking (fast, exact), so
+no shot goes unseen (found live: a 20-minute video sampled every 28 s showed only 34 of 218
+shots). Each tile is labelled with its time and shot id; shots the fetcher filled on its own
+(nobody ranked them) are labelled AUTO in red: look at those first. Tiles go 4 per row, 16 per
+sheet. Without a timeline, or with --every N, frames are evenly spaced instead.
 Writes review/sheet_NN.jpg and returns their paths with the time of each tile.
 """
 import argparse
@@ -15,12 +17,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import ASSETS_DIR, StepError, main_wrap, probe, read_json, run  # noqa: E402
 
 
-def shot_at(tl, t):
+def shot_list(tl):
+    res = []
     for sc in tl.get("scenes", []):
         for j, sh in enumerate(sc["shots"]):
-            if sh["start"] <= t < sh["end"]:
-                return f"s{int(sc['id']):04d}_{j}"
-    return ""
+            res.append((sh.get("sid") or f"s{int(sc['id']):04d}_{j}", sh["start"], sh["end"]))
+    return res
+
+
+def shot_at(shots, t):
+    return next((sid for sid, s, e in shots if s <= t < e), "")
 
 
 def main(a):
@@ -28,8 +34,11 @@ def main(a):
     job = Path(a.job)
     video = job / "out" / "video.mp4"
     dur = probe(video)["duration"]
-    tl = read_json(job / "timeline.json", default={})
-    if a.every:
+    shots = shot_list(read_json(job / "timeline.json", default={}))
+    auto = {k for k, v in read_json(job / "media.json", default={"shots": {}})["shots"].items() if v.get("auto")}
+    if shots and not a.every:
+        times = [min((s + e) / 2, dur - 0.1) for _, s, e in shots]
+    elif a.every:
         n = max(1, int(dur // a.every))
         times = [a.every * (i + 0.5) for i in range(n)]
     else:
@@ -56,11 +65,13 @@ def main(a):
         for k, (t, p) in enumerate(chunk):
             x, y = 6 + (k % cols) * (TW + 6), 6 + (k // cols) * (TH + 30)
             img.paste(Image.open(p).convert("RGB").resize((TW, TH)), (x, y))
-            d.text((x + 4, y + TH + 4), f"{int(t // 60)}:{t % 60:04.1f}  {shot_at(tl, t)}", font=f, fill=(255, 210, 0))
+            sid = shot_at(shots, t)
+            label = f"{int(t // 60)}:{t % 60:04.1f}  {sid}" + ("  AUTO" if sid in auto else "")
+            d.text((x + 4, y + TH + 4), label, font=f, fill=(255, 70, 70) if sid in auto else (255, 210, 0))
         sp = out / f"sheet_{si // a.per_sheet + 1:02d}.jpg"
         img.save(sp, quality=85)
         sheets.append({"sheet": str(sp), "times": [round(t, 1) for t, _ in chunk]})
-    return {"sheets": sheets, "frames": len(frames), "duration": round(dur, 1)}
+    return {"sheets": sheets, "frames": len(frames), "duration": round(dur, 1), "auto_shots": sorted(auto)}
 
 
 def cli():

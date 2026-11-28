@@ -4,7 +4,8 @@
   python3 plan.py timeline     --job <dir> --style <style>
 
 check-script: script.txt is plain narration (no headings, markdown, stage directions, URLs)
-and, when --minutes is given, within +-15% of minutes x 150 words.
+and, when --minutes is given, within +-15% (+-10% from 5 min) of minutes x the voice's pace in words per minute:
+the pace ai33.py tts learned for --voice/--speed (voice_pace.json in the work folder), else 150.
 
 timeline: plan.json (written by Muse, format in references/pipeline.md) must cover the whole
 script in order. Each scene gets start/end from the voice-over: from the AI33 transcript
@@ -52,10 +53,17 @@ def check_script(a):
     n = len(words(text))
     if n < 60:
         problems.append(f"only {n} words")
-    res = {"words": n, "est_minutes": round(n / WPM, 1)}
+    wpm, pace_source = WPM, "default"
+    if a.voice:
+        pace = read_json(Path(a.job).resolve().parent.parent / "voice_pace.json", default={})
+        rec = pace.get(f"{a.voice}@{float(a.speed):g}")
+        if rec and rec.get("words", 0) >= 200 and 110 <= rec.get("wpm", 0) <= 210:
+            wpm, pace_source = rec["wpm"], "learned"
+    res = {"words": n, "est_minutes": round(n / wpm, 1), "wpm": wpm, "pace_source": pace_source}
     if a.minutes:
-        target = a.minutes * WPM
-        lo, hi = int(target * 0.85), int(target * 1.15)
+        target = round(a.minutes * wpm)
+        tol = 0.15 if a.minutes < 5 else 0.10   # long videos: +-10% keeps 20 min within 18-22
+        lo, hi = int(target * (1 - tol)), int(target * (1 + tol))
         res.update(target_words=target, allowed=[lo, hi])
         if not lo <= n <= hi:
             problems.append(f"{n} words, needs {lo}-{hi} for {a.minutes} min")
@@ -203,6 +211,7 @@ def cli():
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
     x = sp.add_parser("check-script"); x.add_argument("--job", required=True); x.add_argument("--minutes", type=float)
+    x.add_argument("--voice"); x.add_argument("--speed", type=float, default=1.0)
     x = sp.add_parser("timeline"); x.add_argument("--job", required=True); x.add_argument("--style", required=True)
     a = ap.parse_args()
     return check_script(a) if a.cmd == "check-script" else timeline(a)

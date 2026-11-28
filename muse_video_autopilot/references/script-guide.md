@@ -9,7 +9,7 @@ The output is **narration only**: the exact words the voice will say. Nothing el
 4. If the title rests on a false or unverifiable premise, write the video around what *is* known and say what isn't.
 
 ## Length
-- Target words = `Minutes` × 150 (±15% is accepted by `plan.py check-script --minutes`).
+- Target words = `Minutes` × the voice's real pace. Always run `plan.py check-script --job <dir> --minutes <m> --voice <voice id> --speed <voice_speed>`: it uses the pace `ai33.py tts` measured on earlier videos with that voice (`voice_pace.json`), or 150 words a minute for a new voice, and reports the target and allowed range (±15% under 5 min, ±10% from 5 min). Aim for the target, not the edge of the range. (Live: George reads about 171 words a minute on long scripts, so 3,000 words gave 16 minutes, not 20.)
 - For 20+ minutes: write it in parts (outline → sections of about 1,500 words → join), keeping facts consistent with `sources.md`.
 
 ## Shape
