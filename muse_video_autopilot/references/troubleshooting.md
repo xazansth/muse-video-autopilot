@@ -19,6 +19,11 @@
 | `ffmpeg lacks filters` | Minimal ffmpeg build | Install a full ffmpeg build |
 | Run skipped: previous run still working | A run is still going, or one crashed less than 20 h ago | Wait. A stale lock expires after 20 h. To force it, clear `Settings.run_lock` |
 | Upload size mismatch | Interrupted upload | Retried automatically, up to 3 times |
+| `picks.json names candidates that don't exist` | A pick refers to a `cid` not in candidates.json | Fix picks.json from candidates.json (or re-run `--mode candidates` and rank again) |
+| `update: new version ... rejected and rolled back` | The newest GitHub version failed its selftest here | Nothing breaks: the run keeps the previous version. Report the error so it gets fixed in the repo |
+| `HTTP 4xx downloading ...` | A dead or forbidden link (not retried) | The fetcher moves on to the next candidate by itself |
+| `sfx-library` failed sounds | AI33 sound effect not made | The built-in sound of the same name is used; try again on the next run |
+| Text overlapping other text in review | A pop_text too long for its slot | Shorten pop_text in plan.json (or change text_type), then render again (only the affected shots re-render) |
 
 ## Fields to verify on the first live run
 `ai33.py` saves AI33's raw task results in `<job>/state/ai33_*_task.json`. TTS fields are confirmed (`metadata.audio_url`, `metadata.srt_url`). Speech-to-text and AI image results are not confirmed yet: on their first real use, check the saved JSON, and if a field name differs, fix `ai33.py` once and note it in references/ai33-api.md.

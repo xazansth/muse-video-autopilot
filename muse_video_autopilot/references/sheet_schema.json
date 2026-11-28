@@ -1,0 +1,65 @@
+{
+  "version": 2,
+  "spreadsheet_title": "Video Autopilot",
+  "tabs": {
+    "Videos": {
+      "columns": [
+        {"name": "ID", "who": "muse"},
+        {"name": "Title", "who": "user", "required": true},
+        {"name": "Script", "who": "user"},
+        {"name": "Audio", "who": "user"},
+        {"name": "Style", "who": "user", "dropdown": "Styles!A2:A"},
+        {"name": "Minutes", "who": "user"},
+        {"name": "Visuals", "who": "user", "dropdown": ["mixed", "stock", "archive", "ai33_image", "muse_image", "muse_video"]},
+        {"name": "Music", "who": "user", "dropdown": ["none", "ai33", "drive_folder", "muse"]},
+        {"name": "SFX", "who": "user", "dropdown": ["on", "off"]},
+        {"name": "Captions", "who": "user", "dropdown": ["style", "none", "keywords", "kinetic", "full"]},
+        {"name": "Voice ID", "who": "user"},
+        {"name": "Status", "who": "muse", "dropdown": ["NEW", "RUNNING", "DONE", "ERROR", "FAILED", "SKIP", "REDO"]},
+        {"name": "Step", "who": "muse"},
+        {"name": "Attempts", "who": "muse"},
+        {"name": "Error", "who": "muse"},
+        {"name": "Script File", "who": "muse"},
+        {"name": "Video Link", "who": "muse"},
+        {"name": "Folder Link", "who": "muse"},
+        {"name": "Duration", "who": "muse"},
+        {"name": "Updated At", "who": "muse"},
+        {"name": "Notes", "who": "user"}
+      ]
+    },
+    "Settings": {
+      "columns": [{"name": "Key"}, {"name": "Value"}, {"name": "Help"}],
+      "rows": [
+        ["voice_id", "", "AI33 voice ID with its provider prefix, e.g. elevenlabs_... (required)"],
+        ["voice_speed", "1.0", "0.5-1.5"],
+        ["default_style", "history_documentary", "used when a row's Style is blank"],
+        ["default_minutes", "10", "target length for scripts Muse writes"],
+        ["default_visuals", "mixed", "mixed | stock | archive | ai33_image | muse_image | muse_video"],
+        ["default_music", "none", "none | ai33 | drive_folder | muse"],
+        ["music_volume_db", "", "blank = the style's level; e.g. -18 louder, -24 quieter"],
+        ["music_folder", "", "Drive folder link with your own music (for drive_folder)"],
+        ["default_sfx", "on", "on | off: sound effects on transitions and text"],
+        ["sfx_source", "ai33", "ai33 (made once with AI33, best) | builtin (synthesised, free)"],
+        ["default_captions", "style", "style | none | keywords | kinetic | full"],
+        ["intro_card", "on", "on | off: animated title card at the start"],
+        ["chapter_cards", "on", "on | off: chapter cards for long videos"],
+        ["footage_ranking", "on", "on: Muse looks at candidate footage and picks the best | off: automatic"],
+        ["candidates_per_shot", "4", "2-6 candidates per shot for the ranking"],
+        ["output_folder", "", "set by Setup"],
+        ["language", "English", "script language"],
+        ["channel_notes", "", "audience, tone and rules for every script"],
+        ["max_videos_per_run", "2", "upper limit per run"],
+        ["ai_images_max_per_video", "10", "spending cap for ai33_image"],
+        ["auto_update", "on", "on: each run installs the newest skill from GitHub (rolls back if its selftest fails)"],
+        ["run_lock", "", "managed: do not edit"],
+        ["last_run", "", "managed"],
+        ["render_speed", "", "managed: measured by the selftest"],
+        ["skill_version", "", "managed: installed GitHub commit"],
+        ["schema_version", "2", "managed"]
+      ]
+    },
+    "Styles": {"columns": [{"name": "Name"}, {"name": "Label"}, {"name": "Description"}]},
+    "Log": {"columns": [{"name": "Time"}, {"name": "ID"}, {"name": "Title"}, {"name": "Step"}, {"name": "Result"}, {"name": "Message"}]}
+  },
+  "migrate": "Add any missing tab, any missing column (at the end of the header row) and any missing Settings key (with its default and help). Never delete, rename or reorder anything the user has, and never overwrite a value the user set. Then refresh the Styles tab from styles/*.json and set schema_version."
+}

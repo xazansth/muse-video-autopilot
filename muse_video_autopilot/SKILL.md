@@ -1,107 +1,104 @@
 ---
 name: muse_video_autopilot
-description: Turns rows of a Google Sheet (a title, or a title plus a script or a voice-over) into finished 16:9 faceless YouTube videos in Google Drive. It writes the script, voices it with AI33, finds free-licence footage, edits it in a chosen style, and renders with ffmpeg. Runs on a schedule with no questions. Use for "set up video autopilot", "run video autopilot", "process my video sheet", "video autopilot status", or a scheduled run.
+description: Turns rows of a Google Sheet (a title, or a title plus a script or a voice-over) into finished, professionally edited 16:9 faceless YouTube videos in Google Drive. It writes the script, voices it with AI33, finds free-licence footage and ranks it, then edits with animated text, captions, transitions, music and sound effects in a chosen style, rendered with ffmpeg. Runs on a schedule with no questions and keeps itself updated from GitHub. Use for "set up video autopilot", "run video autopilot", "process my video sheet", "video autopilot status", "update video autopilot", or a scheduled run.
 ---
 
 # Muse Video Autopilot
 
 Sheet row in, finished video in Drive out. **Ask the user nothing during a run.** Every step is checked by a script that ends with one JSON line (`{"ok": true, ...}` or `{"ok": false, "step", "error", "retry"}`). Act on that line only, never on a guess. A failed row is marked with its exact reason and the run moves on to the next row.
 
-`SKILL_DIR` = the folder holding this file (e.g. `~/workspace/custom-skills/muse_video_autopilot`). Run scripts with `python3 $SKILL_DIR/scripts/<name>.py`.
+`SKILL_DIR` = the folder holding this file (`~/workspace/custom-skills/muse_video_autopilot`). Run scripts with `python3 $SKILL_DIR/scripts/<name>.py`.
 `WORK` = `~/workspace/video-autopilot`. Job folder for a row = `$WORK/jobs/<ID>/`.
 
 Reference files: read them when you reach their step.
-- `references/sheet-schema.md`: tabs, columns, statuses, settings
+- `references/sheet_schema.json`: the exact sheet (tabs, columns, dropdowns, settings with defaults) and the migrate rule
+- `references/sheet-schema.md`: what every column and setting means, and the status rules
 - `references/script-guide.md`: research and writing rules
-- `references/pipeline.md`: plan.json format, footage rules, visual review, music, timing
+- `references/pipeline.md`: plan.json format, footage ranking, render flags, visual review, music, SFX, timing
 - `references/ai33-api.md`: AI33 endpoints
 - `references/troubleshooting.md`: known errors and their fixes
 
 ## Modes
 | The user says / the trigger is | Mode |
 |---|---|
-| "set up video autopilot", first use, or no `SHEET_ID` in `$WORK/config.json` | **Setup** |
+| "set up video autopilot", first use, or no `sheet_id` in `$WORK/config.json` | **Setup** |
 | a scheduled task, "run video autopilot", "process my video sheet" | **Run** |
-| "video autopilot status" | **Status**: read the sheet and report counts per Status, rows in `ERROR`/`FAILED` with their Error, and `last_run`. Change nothing. |
+| "video autopilot status" | **Status**: report counts per Status, rows in `ERROR`/`FAILED` with their Error, `last_run` and `skill_version`. Change nothing. |
 | "redo V0007" | set that row's Status to `REDO`, then do a **Run** |
-| "update video autopilot" | **Update**: wait until `Settings.run_lock` is empty. Then clone https://github.com/xazansth/muse-video-autopilot fresh, replace `~/workspace/custom-skills/muse_video_autopilot/` with its `muse_video_autopilot/` folder (local edits are dropped, since fixes belong in the repo), run `python3 -m py_compile` on the scripts and `selftest.py --live`, and report the new commit and the selftest result. The sheet, Vault keys, `$WORK` and schedules are left as they are. |
+| "update video autopilot" | **Update**: wait until `run_lock` is empty, run `update.py apply`, then do R1's migrate step. Report the result. |
 
 ---
 
 ## Setup (once per person; the only mode that may ask questions)
 
-1. **Connectors.** Confirm Google Sheets and Google Drive are connected. If one isn't, stop and tell the user: *Settings → Connectors → Google Sheets / Google Drive → Connect*, then say "set up video autopilot" again.
-2. **Keys, in the Secure Vault only, never in the sheet or chat.** Use the custom connector setup flow for each:
+1. **Connectors.** Confirm Google Sheets and Google Drive are connected. If one isn't, stop and tell the user: *Settings → Connectors → Google Sheets / Google Drive → Connect*.
+2. **Keys, in the Secure Vault only, never in the sheet or chat.** Custom connectors:
    - `custom.ai33`: host `api.ai33.pro`, header `xi-api-key` (**required**)
-   - `custom.pexels`: host `api.pexels.com`, header `Authorization` (optional, free at pexels.com/api)
-   - `custom.pixabay`: host `pixabay.com`, sent as the query parameter `key` (optional, free at pixabay.com/api/docs)
-   Send the user the secure setup link for each one they want. Don't continue until `custom.ai33` exists.
-3. **Credential helper check.** Open `/opt/muse/skills/custom-connector-setup/bin/dynamic_credentials.py` and confirm that `add_surrogate_to_request(request, connector, allowed_hosts=[...])` matches how `scripts/creds.py` calls it. If the signature differs, adjust **only** `authorize()` in `creds.py`, then run `python3 -m py_compile $SKILL_DIR/scripts/*.py`.
-4. **Selftest.** `python3 $SKILL_DIR/scripts/selftest.py --live`. Every required check must be ok. Fix what it names (troubleshooting.md), then run it again. Keep `render_speed`.
-5. **Drive.** Create the folder `Muse Video Autopilot` with the subfolders `Output` and `Music` (skip any that already exist; search first).
-6. **Sheet.** Create the spreadsheet `Video Autopilot` inside that folder, with the tabs `Videos`, `Settings`, `Styles`, `Log` exactly as in sheet-schema.md:
-   - the header rows, frozen, bold
-   - `Settings` rows with their defaults, with `output_folder` = the Output folder link, `music_folder` = the Music folder link, `render_speed` from step 4
-   - `Styles` rows: one per `styles/*.json` (`name`, `label`, `description`)
-   - dropdowns for Style, Visuals, Music and Status
-   - one example row in `Videos`: Title `The Discovery of Tutankhamun's Tomb`, Minutes `3`, Status `SKIP` (the user deletes it or sets it to blank to try it)
-7. **Voice.** Ask the user for their AI33 voice ID. If they don't know it, list a few from `GET /v3/voices?provider=elevenlabs&language=English&page_size=20` (via `ai33.py`'s `api`, or a one-off Python call with `creds`) and let them pick. Check it with `ai33.py preflight --voice <id>`, then write it to `Settings.voice_id`.
-8. **Save** `$WORK/config.json`: `{"sheet_id", "sheet_url", "output_folder_id", "music_folder_id"}`.
-9. **Schedule** two tasks in the user's timezone, at 06:00 and 18:00 daily, each with the body:
-   `Follow ~/workspace/custom-skills/muse_video_autopilot/SKILL.md in Run mode. Do not ask questions.`
-   If tasks with that body already exist, don't add duplicates.
-10. **Tell the user:** the sheet link, the Drive folder link, the schedule, and "add a title in the Videos tab, and the next run will make it. Say 'run video autopilot' to start now."
+   - `custom.pexels`: host `api.pexels.com`, header `Authorization` (optional, free)
+   - `custom.pixabay`: host `pixabay.com`, query parameter `key` (optional, free)
+   Send the secure setup links. Don't continue until `custom.ai33` exists. Scripts use them through `dynamic_credentials` (`add_surrogate_to_request` for headers, `url_with_surrogate_query_param` for Pixabay). Check that `scripts/creds.py` matches the helper's signatures.
+3. **Version.** `python3 $SKILL_DIR/scripts/update.py apply`, so the newest version is installed and `VERSION` is written.
+4. **Selftest.** `python3 $SKILL_DIR/scripts/selftest.py --live`. All required checks must pass. Keep `render_speed`.
+5. **Sound library.** `python3 $SKILL_DIR/scripts/ai33.py sfx-library --work ~/workspace/video-autopilot` (made once; sounds that fail fall back to the built-in ones).
+6. **Drive.** Folder `Muse Video Autopilot` with subfolders `Output` and `Music` (search first; reuse if present).
+7. **Sheet.** Create the spreadsheet named in `sheet_schema.json` inside that folder, exactly as the JSON defines it:
+   - all tabs, header rows bold and frozen, dropdowns
+   - every Settings row with its default and help, plus `output_folder`, `music_folder`, `render_speed`, `skill_version`
+   - Styles rows from `styles/*.json` (`name`, `label`, `description`)
+   - one example row in `Videos`: Title `The Discovery of Tutankhamun's Tomb`, Minutes `2`, Status `SKIP`
+   Read it back to verify.
+8. **Voice.** Ask for the AI33 voice ID, or list voices (`GET /v3/voices?provider=elevenlabs&language=English`) for the user to pick. Check it with `ai33.py preflight --voice <id>`, then write it to `Settings.voice_id`.
+9. **Save** `$WORK/config.json`: `{"sheet_id", "sheet_url", "output_folder_id", "music_folder_id"}`.
+10. **Schedule** two daily tasks in the user's timezone, at 06:00 and 18:00, body: `Follow ~/workspace/custom-skills/muse_video_autopilot/SKILL.md in Run mode. Do not ask questions.` (no duplicates). If the user asked to test first, skip this step until they approve.
+11. **Tell the user** the sheet link, the folder link and the schedule, and that adding titles is all they need to do.
 
 ---
 
 ## Run (scheduled or on request: no questions)
 
 ### R1. Start
-- Read `$WORK/config.json`. If it's missing, find the spreadsheet `Video Autopilot` in Drive. If there are 0 or 2+, write nothing and stop with the message "run Setup".
-- Read all four tabs. Map columns by header name. If a required header is missing, stop and report it.
-- **Lock:** if `Settings.run_lock` is set and less than 20 hours old, log `run skipped: previous run still working (<lock>)` and stop. Otherwise write `run_lock` = `<run id> <ISO time>`. The run id is the start time.
-- Validate Settings: `voice_id` has a valid prefix (else every row needing TTS gets `ERROR` "voice_id missing or invalid in Settings"), `default_style` exists in `styles/`, numbers are numbers. Bad values fall back to the defaults in sheet-schema.md, and each fallback is logged.
-- `python3 $SKILL_DIR/scripts/selftest.py`: if it fails, log the reason, clear the lock, and stop. Nothing can be rendered.
+1. Read `$WORK/config.json`. If it's missing, find the spreadsheet in Drive. 0 or 2+ found → stop with "run Setup".
+2. **Lock:** if `Settings.run_lock` is set and less than 20 hours old, log `run skipped: previous run still working` and stop. Otherwise write `run_lock` = `<run id> <ISO time>`.
+3. **Auto-update** (when `auto_update` = `on`): `update.py check`. If `update` is true, run `update.py apply`. On `ok` → log `updated <from>→<to>` and re-read this SKILL.md before continuing (it may have changed). On failure, it has already rolled back: log the error and continue on the current version. Write `Settings.skill_version` = the installed sha.
+4. **Migrate the sheet** to `references/sheet_schema.json` by its `migrate` rule. If anything was added, log it.
+5. Read all four tabs and map columns by header name. Validate Settings: `voice_id` prefix, `default_style` exists, numbers are numbers. Bad values fall back to the defaults in sheet_schema.json, and each one is logged.
+6. `selftest.py`: if it fails, log the reason, clear the lock, and stop.
+7. If `sfx_source` = `ai33` and `$WORK/sfx_ai33/` has fewer than 12 sounds, run `ai33.py sfx-library` once.
 
 ### R2. Pick rows
-Use the status rules in sheet-schema.md. Give every picked row an `ID` if it has none. Order by sheet row. For each row: compute the estimated time (pipeline.md "Time"). Start it only if it fits in the time left in this run and fewer than `max_videos_per_run` rows have been done. Rows that don't fit stay as they are for the next run.
+Apply the status rules (sheet-schema.md). Give every picked row an `ID` if it has none. Go in sheet order. Start a row only if its estimated time (pipeline.md "Time") fits in what is left of this run and fewer than `max_videos_per_run` have been done. Other rows wait for the next run.
 
-### R3. Per row: work in this order, and update the row at every step
-Before each step: set `Status`=`RUNNING`, `Step`=<step>, `Updated At`=now. After each step: one `Log` line. Steps finished earlier for this row are skipped when their outputs exist and are valid (a stopped row resumes).
-On `REDO`: delete `$WORK/jobs/<ID>/`, set `Attempts`=0, then start.
+### R3. Per row: in this order, updating the row at every step
+Before each step: `Status`=`RUNNING`, `Step`=<step>, `Updated At`=now. After each step: one `Log` line. A step whose outputs already exist and are valid is skipped (a stopped row resumes). On `REDO`: delete `$WORK/jobs/<ID>/` and set `Attempts`=0 first.
 
-1. **inputs**: make the job folder. Resolve: style (row → default), minutes, visuals, music, voice (row → Settings).
-   - Script cell: text → `script.txt`. A Docs/Drive link → read the document text → `script.txt`. An unreadable link → `ERROR` "can't open the Script link (share it with this Google account)".
-   - Audio cell: download it via Drive → convert with `ffmpeg -i <file> -ac 1 -ar 44100 -b:a 160k voice.mp3` → it must have audio and last over 10 s.
-2. **script** (only when there's no Script and no Audio): follow script-guide.md, research included, write `sources.md`, then `script.txt`. Check: `plan.py check-script --job <dir> --minutes <m>`. On failure, fix exactly what it names, up to 3 tries.
-   - Script given: clean it per script-guide.md, then `plan.py check-script --job <dir>` (no --minutes).
-3. **voice**:
-   - Audio given and no script: `ai33.py stt --job <dir>`.
-   - No audio: `ai33.py preflight --voice <id>`, then `ai33.py tts --job <dir> --voice <id> --speed <s>`. Long scripts can take a while, so let it poll. It never pays twice for the same task.
-4. **plan**: write `plan.json` per pipeline.md (scenes = the script's own words, in order; concrete queries; pop_text rules; `captions`=`none` means no pop_text). Then `plan.py timeline --job <dir> --style <style>`, fixing until ok (max 3).
-5. **visuals**: `fetch_media.py --job <dir> --style <style> --visuals <visuals> --ai-images-max <n>`. Handle `fetch_needs_muse` and `fetch` failures as in pipeline.md.
-6. **music**: as in pipeline.md. Then pass `--music music.mp3` or `--music none` to render.
-7. **render**: `render.py --job <dir> --style <style> --music <...>` (add `--no-text` when `captions`=`none`). It checks its own output (streams, 1920x1080, length = voice ±1 s, no black >2 s). It resumes if stopped.
+Resolve per row (row value → Settings default): style, minutes, visuals, music, sfx, captions, voice. `captions`=`style` uses the style's `captions_default`.
+
+1. **inputs**: job folder. Script cell: text → `script.txt`, or a Docs/Drive link → read it → `script.txt`. An unreadable link → `ERROR` "can't open the Script link". Audio cell: download → `ffmpeg -i <file> -ac 1 -ar 44100 -b:a 160k voice.mp3` → must have audio and last over 10 s.
+2. **script** (no Script and no Audio): script-guide.md, research included → `sources.md`, then `script.txt` → `plan.py check-script --job <dir> --minutes <m>`, fixing until ok (max 3). Script given: clean it, then `plan.py check-script --job <dir>`.
+3. **voice**: audio given and no script → `ai33.py stt`. No audio → `ai33.py preflight --voice <id>` then `ai33.py tts --job <dir> --voice <id> --speed <s>` (it writes `transcript.srt` too).
+4. **plan**: write `plan.json` per pipeline.md (scenes = the script's exact words; concrete queries; `pop_text` + `text_type`; `chapter` titles for videos over 6 min) → `plan.py timeline --job <dir> --style <style>`, fixing until ok (max 3).
+5. **visuals**: with `footage_ranking` = `on`: `fetch_media.py --mode candidates` → look at every `candidates/sheet_NN.jpg` and write `picks.json` (scoring rules in pipeline.md) → `fetch_media.py --mode fetch`. With it `off`: `--mode auto`. Always pass `--job --style --visuals --ai-images-max`. Handle `fetch_needs_muse` and `fetch` failures as in pipeline.md.
+6. **music**: as in pipeline.md → `music.mp3` or none.
+7. **render**: `render.py` with the flags in pipeline.md ("Render flags"). It checks its own output (streams, 1920x1080, length = voice ±1 s, no black >2 s) and resumes if stopped.
 8. **review**: the visual review in pipeline.md, one round.
-9. **upload**: in `output_folder`, create (or reuse) the folder `<ID> - <Title>` (strip `/\:*?"<>|`). Upload `out/video.mp4` (resumable), `script.txt`, `voice.mp3`, `CREDITS.md`, and `description.txt` (2-3 sentence summary of the video + a blank line + the content of CREDITS.md). Then read each uploaded file's metadata: the size must equal the local size. Retry an upload up to 3 times.
-10. **done**: `Status`=`DONE`, `Step`=``, `Error`=``, `Video Link`, `Folder Link`, `Script File`, `Duration` (mm:ss), `Updated At`. Then delete `media/` and `render/` in the job folder (keep the rest for 7 days).
+9. **upload**: in `output_folder`, folder `<ID> - <Title>` (strip `/\:*?"<>|`). Upload `out/video.mp4` (resumable), `script.txt`, `voice.mp3`, `CREDITS.md`, and `description.txt` (2-3 sentence summary + a blank line + CREDITS.md). Read each file's size back: it must equal the local size. Retry up to 3 times.
+10. **done**: `Status`=`DONE`, clear `Step`/`Error`, fill `Video Link`, `Folder Link`, `Script File`, `Duration` (mm:ss), `Updated At`. Delete `media/`, `render/` and `candidates/` in the job folder (keep the rest 7 days).
 
 ### R4. On a failed step
-- Write `Status`=`ERROR`, `Step`=<step>, `Error`=<the script's `error`, or your own exact reason>, `Attempts`+=1, `Updated At`, plus a Log line.
-- If `Attempts` ≥ 3: `Status`=`FAILED`.
-- If the error says `retry: false` and it's an input problem (bad link, unknown style, script too short for its own content), go straight to `FAILED`. A person must fix the input and set `REDO`.
-- If the error is account-wide (AI33 auth or credits gone, Drive quota full, connector disconnected), mark this row and stop starting new rows. Note it in `last_run`.
-- Then continue with the next row.
+- `Status`=`ERROR`, `Step`, `Error`=<the script's `error`, or your exact reason>, `Attempts`+=1, `Updated At`, plus a Log line.
+- `Attempts` ≥ 3, or an input problem with `retry: false` (bad link, unknown style, script too short for its content) → `FAILED`. A person fixes the input and sets `REDO`.
+- Account-wide problems (AI33 auth or credits, Drive quota, connector gone) → mark this row and start no new rows. Say so in `last_run`.
+- Continue with the next row.
 
 ### R5. End
-- `Settings.last_run` = `<ISO time>: <n> done, <n> errors, <n> left for next run`.
-- Clear `run_lock`. **Always**, even after an error. Do it last, in the same way whatever happened.
-- If anything is `ERROR`/`FAILED`, or credits are low (AI33 under 20% of what this run used), send the user one short message with the row IDs and reasons. Otherwise send no message.
+- `Settings.last_run` = `<ISO time>: <n> done, <n> errors, <n> left`.
+- **Always** clear `run_lock`, even after an error.
+- If anything is `ERROR`/`FAILED`, an update was rolled back, or AI33 credits are low, send the user one short message. Otherwise send no message.
 
 ## Hard rules
-- No questions during Run. Decide by these rules, and when unsure, choose the safer option and log why.
-- Never put a key in the sheet, a file, a log or a message. Keys live only in the Secure Vault.
-- Facts in written scripts come only from sources saved in `sources.md`.
-- Footage comes only from the sources in `fetch_media.py`, or is AI-generated as the row asks. Never download from YouTube or other sites whose terms forbid it. Keep `CREDITS.md` with every video.
+- No questions during Run. When unsure, choose the safer option and log why.
+- Keys live only in the Secure Vault: never in the sheet, a file, a log or a message.
+- Facts in written scripts come only from sources in `sources.md`.
+- Footage only from the sources in `fetch_media.py` or AI-generated as the row asks. Never download from YouTube or sites whose terms forbid it. Every video ships with `CREDITS.md`.
 - Never delete anything in Drive. Never touch rows that are `DONE`, `FAILED` or `SKIP`.
-- Never edit the styles or scripts during a Run. Changes to the skill happen only in Setup or when the user asks.
+- Don't edit the skill's files by hand. Fixes come from GitHub through `update.py`. If a script is broken, report it with the exact error.

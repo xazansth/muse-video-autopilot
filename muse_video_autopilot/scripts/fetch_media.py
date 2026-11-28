@@ -1,22 +1,27 @@
-"""Find and download one picture or clip for every shot in timeline.json.
+"""Find, rank and download one picture or clip for every shot in timeline.json.
 
-  python3 fetch_media.py --job <dir> --style <style> --visuals <stock|archive|mixed|ai33_image|muse_image|muse_video>
-                         [--ai-images-max 10]
+  1) python3 fetch_media.py --job <dir> --style <style> --visuals <v> --mode candidates [--per-shot 4]
+       -> up to N candidates per shot (videos first), thumbnails only, and contact sheets
+          candidates/sheet_NN.jpg (rows = shots with their narration, columns = c1..cN).
+          Muse looks at every sheet and writes picks.json (format in references/pipeline.md).
+  2) python3 fetch_media.py --job <dir> --style <style> --visuals <v> --mode fetch [--picks picks.json]
+       -> downloads the picked candidates (checked with ffprobe). Shots with no usable pick,
+          or the whole job when there is no picks file, fall back to automatic picking.
+  --mode auto = step 2 without picks (no ranking).
 
 Sources (free to use in monetised videos when credited as recorded):
   pexels      Pexels videos + photos      (key: custom.pexels)
   pixabay     Pixabay videos + photos     (key: custom.pixabay)
   wikimedia   Wikimedia Commons           public domain / CC0 / CC BY / CC BY-SA only
-  archive     Internet Archive            public domain marked items only
+  archive     Internet Archive            public-domain-marked films, title must match the query
+  nasa        NASA Image and Video Library (public domain; NASA is not endorsing the video)
 The style decides the order; --visuals narrows it. A source without a key is skipped.
 
-Each shot gets a distinct asset where possible (no asset is used twice in a video until
-every candidate of that query is used). Every file is checked with ffprobe before it counts.
-Shots whose scene asks for muse_image / muse_video are listed as "needs_muse" for Muse to
-make with its own tools: save them as media/<shot>.png|.mp4 and run this again; existing
-valid files are kept. Writes media.json and CREDITS.md. Safe to re-run (resumes).
+Shots whose scene asks for muse_image / muse_video are listed in needs_muse.json for Muse to make.
+Writes media.json and CREDITS.md. Safe to re-run: valid files already in media/ are kept.
 """
 import argparse
+import json
 import re
 import sys
 import time
@@ -25,14 +30,18 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import creds  # noqa: E402
-from common import StepError, download, http, load_style, log, main_wrap, probe, read_json, run, write_json  # noqa: E402
+from common import ASSETS_DIR, StepError, download, http, load_style, log, main_wrap, probe, read_json, run, write_json  # noqa: E402
 
 MIN_W = 1280
 ALLOWED_WIKI = re.compile(r"^(public domain|pd\b|pd-|cc0|cc[ -]by(?:[ -]sa)?[ -]?\d|cc[ -]by(?:[ -]sa)?$)", re.I)
 CACHE = {}
 
 
-# ---------- source searches: each returns [{id, kind, url, page, author, license, w, h, dur}] ----------
+def key_words(q):
+    return [w for w in re.findall(r"[a-z0-9]+", q.lower()) if len(w) >= 4]
+
+
+# ---------- sources: each returns [{id, kind, url, thumb, page, author, license, w, h, dur, title}] ----------
 
 def s_pexels(q, want_video):
     if not creds.available("custom.pexels"):
@@ -40,23 +49,23 @@ def s_pexels(q, want_video):
     res = []
     if want_video:
         d = http("https://api.pexels.com/videos/search?" + urllib.parse.urlencode(
-            {"query": q, "orientation": "landscape", "per_page": 15}), "fetch", auth="custom.pexels")
+            {"query": q, "orientation": "landscape", "per_page": 12}), "fetch", auth="custom.pexels")
         for v in d.get("videos", []):
-            files = [f for f in v.get("video_files", []) if f.get("width") and f["width"] >= MIN_W
-                     and f.get("file_type") == "video/mp4" and f["width"] <= 2560]
+            files = [f for f in v.get("video_files", []) if f.get("width") and MIN_W <= f["width"] <= 2560
+                     and f.get("file_type") == "video/mp4"]
             if not files:
                 continue
             f = min(files, key=lambda f: abs(f["width"] - 1920))
-            res.append({"id": f"pexels-v{v['id']}", "kind": "video", "url": f["link"], "page": v.get("url"),
-                        "author": (v.get("user") or {}).get("name", ""), "license": "Pexels License",
-                        "w": f["width"], "h": f["height"], "dur": v.get("duration", 0)})
+            res.append({"id": f"pexels-v{v['id']}", "kind": "video", "url": f["link"], "thumb": v.get("image"),
+                        "page": v.get("url"), "author": (v.get("user") or {}).get("name", ""), "license": "Pexels License",
+                        "w": f["width"], "h": f["height"], "dur": v.get("duration", 0), "title": ""})
     d = http("https://api.pexels.com/v1/search?" + urllib.parse.urlencode(
-        {"query": q, "orientation": "landscape", "per_page": 15}), "fetch", auth="custom.pexels")
+        {"query": q, "orientation": "landscape", "per_page": 12}), "fetch", auth="custom.pexels")
     for p in d.get("photos", []):
         if p.get("width", 0) >= MIN_W:
             res.append({"id": f"pexels-p{p['id']}", "kind": "image", "url": p["src"].get("large2x") or p["src"]["original"],
-                        "page": p.get("url"), "author": p.get("photographer", ""), "license": "Pexels License",
-                        "w": p["width"], "h": p["height"], "dur": 0})
+                        "thumb": p["src"].get("medium"), "page": p.get("url"), "author": p.get("photographer", ""),
+                        "license": "Pexels License", "w": p["width"], "h": p["height"], "dur": 0, "title": p.get("alt", "")})
     return res
 
 
@@ -66,22 +75,23 @@ def s_pixabay(q, want_video):
     res = []
     if want_video:
         d = http("https://pixabay.com/api/videos/?" + urllib.parse.urlencode(
-            {"q": q[:100], "per_page": 15, "safesearch": "true"}), "fetch", auth="custom.pixabay")
+            {"q": q[:100], "per_page": 12, "safesearch": "true"}), "fetch", auth="custom.pixabay")
         for h in d.get("hits", []):
             v = h.get("videos", {})
             f = next((v[k] for k in ("large", "medium") if v.get(k, {}).get("url") and v[k].get("width", 0) >= MIN_W), None)
             if f:
-                res.append({"id": f"pixabay-v{h['id']}", "kind": "video", "url": f["url"], "page": h.get("pageURL"),
+                thumb = f.get("thumbnail") or (v.get("medium") or {}).get("thumbnail") or (v.get("small") or {}).get("thumbnail")
+                res.append({"id": f"pixabay-v{h['id']}", "kind": "video", "url": f["url"], "thumb": thumb, "page": h.get("pageURL"),
                             "author": h.get("user", ""), "license": "Pixabay Content License",
-                            "w": f["width"], "h": f["height"], "dur": h.get("duration", 0)})
+                            "w": f["width"], "h": f["height"], "dur": h.get("duration", 0), "title": h.get("tags", "")})
     d = http("https://pixabay.com/api/?" + urllib.parse.urlencode(
-        {"q": q[:100], "per_page": 15, "image_type": "photo", "orientation": "horizontal", "safesearch": "true"}),
+        {"q": q[:100], "per_page": 12, "image_type": "photo", "orientation": "horizontal", "safesearch": "true"}),
         "fetch", auth="custom.pixabay")
     for h in d.get("hits", []):
         if h.get("imageWidth", 0) >= MIN_W and h.get("largeImageURL"):
-            res.append({"id": f"pixabay-p{h['id']}", "kind": "image", "url": h["largeImageURL"], "page": h.get("pageURL"),
-                        "author": h.get("user", ""), "license": "Pixabay Content License",
-                        "w": h.get("imageWidth"), "h": h.get("imageHeight"), "dur": 0})
+            res.append({"id": f"pixabay-p{h['id']}", "kind": "image", "url": h["largeImageURL"], "thumb": h.get("webformatURL"),
+                        "page": h.get("pageURL"), "author": h.get("user", ""), "license": "Pixabay Content License",
+                        "w": h.get("imageWidth"), "h": h.get("imageHeight"), "dur": 0, "title": h.get("tags", "")})
     return res
 
 
@@ -95,21 +105,24 @@ def s_wikimedia(q, want_video):
         ii = (p.get("imageinfo") or [{}])[0]
         md = ii.get("extmetadata") or {}
         lic = re.sub("<[^>]+>", "", (md.get("LicenseShortName") or {}).get("value", "")).strip()
-        if not ALLOWED_WIKI.match(lic) or ii.get("width", 0) < 900 or ii.get("width", 0) < ii.get("height", 1):
+        if not ALLOWED_WIKI.match(lic) or ii.get("width", 0) < 900 or ii.get("width", 0) < ii.get("height", 1) * 0.9:
             continue
         if ii.get("mime") not in ("image/jpeg", "image/png", "image/webp"):
             continue
         author = re.sub("<[^>]+>", "", (md.get("Artist") or {}).get("value", "")).strip()[:80]
-        res.append({"id": f"wiki-{p['pageid']}", "kind": "image", "url": ii.get("thumburl") or ii["url"],
+        url = ii.get("thumburl") or ii["url"]
+        thumb = re.sub(r"/\d+px-", "/500px-", url) if "/thumb/" in url else url   # only standard widths (330/500/960/1280/1920) work
+        res.append({"id": f"wiki-{p['pageid']}", "kind": "image", "url": url, "thumb": thumb,
                     "page": ii.get("descriptionurl"), "author": author or "Wikimedia Commons", "license": lic,
-                    "w": ii.get("thumbwidth") or ii["width"], "h": ii.get("thumbheight") or ii["height"], "dur": 0})
+                    "w": ii.get("thumbwidth") or ii["width"], "h": ii.get("thumbheight") or ii["height"], "dur": 0,
+                    "title": p.get("title", "")})
     return res
 
 
 def s_archive(q, want_video):
     if not want_video:
         return []
-    key = [w for w in re.findall(r"[a-z0-9]+", q.lower()) if len(w) >= 4]
+    key = key_words(q)
     if not key:
         return []
     d = http("https://archive.org/advancedsearch.php?" + urllib.parse.urlencode({
@@ -118,7 +131,7 @@ def s_archive(q, want_video):
     res = []
     for doc in (d.get("response") or {}).get("docs", []):
         title = str(doc.get("title", "")).lower()
-        if sum(w in title for w in key) < max(1, (len(key) + 1) // 2):   # most key words must be in the title
+        if sum(w in title for w in key) < max(1, (len(key) + 1) // 2):
             continue
         if len(res) >= 3:
             break
@@ -133,15 +146,41 @@ def s_archive(q, want_video):
         f = max(files, key=lambda f: int(f.get("size") or 0) if int(f.get("size") or 0) < 2e9 else 0)
         res.append({"id": f"ia-{ident}", "kind": "remote_video",
                     "url": f"https://archive.org/download/{urllib.parse.quote(ident)}/{urllib.parse.quote(f['name'])}",
-                    "page": f"https://archive.org/details/{ident}", "author": doc.get("title", ident)[:80],
-                    "license": "Public Domain", "w": 0, "h": 0, "dur": float(f.get("length") or 0)})
+                    "thumb": f"https://archive.org/services/img/{urllib.parse.quote(ident)}",
+                    "page": f"https://archive.org/details/{ident}", "author": str(doc.get("title", ident))[:80],
+                    "license": "Public Domain", "w": 0, "h": 0, "dur": float(f.get("length") or 0), "title": doc.get("title", "")})
     return res
 
 
-SOURCES = {"pexels": s_pexels, "pixabay": s_pixabay, "wikimedia": s_wikimedia, "archive": s_archive}
+def s_nasa(q, want_video):
+    d = http("https://images-api.nasa.gov/search?" + urllib.parse.urlencode(
+        {"q": q, "media_type": "video,image" if want_video else "image", "page_size": 15}), "fetch")
+    res = []
+    key = key_words(q)
+    for it in (d.get("collection") or {}).get("items", []):
+        dat = (it.get("data") or [{}])[0]
+        text = (dat.get("title", "") + " " + " ".join(dat.get("keywords", []) or [])).lower()
+        if key and sum(w in text for w in key) < max(1, len(key) // 2):
+            continue
+        mt = dat.get("media_type")
+        if mt not in ("image", "video"):
+            continue
+        nid = dat.get("nasa_id")
+        thumb = next((l.get("href") for l in it.get("links", []) if l.get("rel") == "preview"), None)
+        res.append({"id": f"nasa-{nid}", "kind": "nasa_" + mt, "url": None, "nasa_id": nid, "thumb": thumb,
+                    "page": f"https://images.nasa.gov/details/{urllib.parse.quote(nid)}", "author": "NASA",
+                    "license": "NASA (public domain)", "w": 0, "h": 0, "dur": 0, "title": dat.get("title", "")})
+        if len(res) >= 8:
+            break
+    return res
+
+
+SOURCES = {"pexels": s_pexels, "pixabay": s_pixabay, "wikimedia": s_wikimedia, "archive": s_archive, "nasa": s_nasa}
 
 
 def search(src, q, want_video):
+    if src not in SOURCES:
+        return []
     key = (src, q.lower().strip(), want_video)
     if key not in CACHE:
         try:
@@ -149,175 +188,303 @@ def search(src, q, want_video):
         except StepError as e:
             log(f"{src} search '{q}' failed: {e.msg}")
             CACHE[key] = []
-        time.sleep(0.4)  # polite pacing
+        time.sleep(0.3)
     return CACHE[key]
 
 
-# ---------- per shot ----------
+def nasa_url(c):
+    """resolve a NASA candidate to a file URL (largest sensible rendition)"""
+    m = http(f"https://images-api.nasa.gov/asset/{urllib.parse.quote(c['nasa_id'])}", "fetch")
+    hrefs = [i.get("href", "") for i in (m.get("collection") or {}).get("items", [])]
+    if c["kind"] == "nasa_video":
+        for suf in ("~medium.mp4", "~orig.mp4", "~large.mp4", "~mobile.mp4"):
+            h = next((x for x in hrefs if x.endswith(suf)), None)
+            if h:
+                return h.replace("http://", "https://")
+    else:
+        for suf in ("~large.jpg", "~orig.jpg", "~medium.jpg", "~large.png", "~orig.png"):
+            h = next((x for x in hrefs if x.endswith(suf)), None)
+            if h:
+                return h.replace("http://", "https://")
+    return None
+
+
+# ---------- download one candidate ----------
 
 def get_asset(c, dest_base, dur):
-    """Download candidate c for a shot of `dur` seconds -> path, or None if it fails the checks."""
     try:
-        if c["kind"] == "image":
-            ext = ".png" if c["url"].lower().split("?")[0].endswith(".png") else ".jpg"
-            p = download(c["url"], dest_base.with_suffix(ext), "fetch", max_mb=40)
-        elif c["kind"] == "video":
-            p = download(c["url"], dest_base.with_suffix(".src.mp4"), "fetch", max_mb=250)
+        kind, url = c["kind"], c.get("url")
+        if kind.startswith("nasa_"):
+            url = nasa_url(c)
+            if not url:
+                raise StepError("fetch", "no NASA rendition")
+            kind = "video" if kind == "nasa_video" else "image"
+        if kind == "image":
+            ext = ".png" if url.lower().split("?")[0].endswith(".png") else ".jpg"
+            p = download(url, dest_base.with_suffix(ext), "fetch", max_mb=40)
+        elif kind == "video":
+            p = download(url, dest_base.with_suffix(".src.mp4"), "fetch", max_mb=300)
         else:  # remote_video: cut a piece straight from the URL, never the whole film
             p = dest_base.with_suffix(".src.mp4")
             start = 30 if c.get("dur", 0) > 120 else 0
-            run(["ffmpeg", "-y", "-v", "error", "-ss", str(start), "-i", c["url"], "-t", str(min(max(dur + 1, 4), 30)),
+            run(["ffmpeg", "-y", "-v", "error", "-ss", str(start), "-i", url, "-t", str(min(max(dur + 1, 4), 30)),
                  "-an", "-vf", "scale=-2:1080", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", str(p)],
                 "fetch", timeout=600)
         info = probe(p)
         if not info["has_video"] or info["width"] < 640:
             raise StepError("fetch", "too small or no picture")
-        if c["kind"] != "image" and info["duration"] < 2:
+        if not info["is_image"] and info["duration"] < 2:
             raise StepError("fetch", "clip shorter than 2 s")
         return p
     except StepError as e:
         log(f"  rejected {c['id']}: {e.msg}")
         for x in dest_base.parent.glob(dest_base.name + ".*"):
-            x.unlink(missing_ok=True)
+            if not x.name.endswith(".prep.jpg"):
+                x.unlink(missing_ok=True)
         return None
 
 
 def existing(media_dir, shot_id):
     for p in sorted(media_dir.glob(shot_id + ".*")):
-        if p.suffix in (".part", ".tmp"):
+        if p.suffix in (".part", ".tmp") or p.name.endswith(".prep.jpg"):
             continue
         try:
-            info = probe(p)
-            if info["has_video"]:
+            if probe(p)["has_video"]:
                 return p
         except StepError:
             p.unlink(missing_ok=True)
     return None
 
 
-def main(a):
+# ---------- shared setup ----------
+
+def setup(a):
     job = Path(a.job)
     style = load_style(a.style)
     tl = read_json(job / "timeline.json")
-    media_dir = job / "media"
-    media_dir.mkdir(exist_ok=True)
-    manifest = read_json(job / "media.json", default={"shots": {}})
-    used = {v["id"] for v in manifest["shots"].values() if v.get("id")}
-
     order = list(style["sources"])
     if a.visuals == "stock":
         order = [s for s in order if s in ("pexels", "pixabay")]
     elif a.visuals == "archive":
-        order = [s for s in order if s in ("wikimedia", "archive")]
-    have_any = [s for s in order if s in ("wikimedia", "archive") or creds.available(f"custom.{s}")]
+        order = [s for s in order if s in ("wikimedia", "archive", "nasa")]
+    have_any = [s for s in order if s in ("wikimedia", "archive", "nasa") or creds.available(f"custom.{s}")]
     if not have_any and a.visuals not in ("ai33_image", "muse_image", "muse_video"):
         raise StepError("fetch", "no footage source available: add Pexels/Pixabay keys or use visuals=archive", retry=False)
+    shots = []
+    for sc in tl["scenes"]:
+        for j, sh in enumerate(sc["shots"]):
+            shots.append({"sid": f"s{int(sc['id']):04d}_{j}", "scene": sc, "j": j, "dur": sh["dur"],
+                          "mode": sc.get("visual") or a.visuals})
+    return job, style, tl, order, shots
+
+
+def want_video_for(sh, style):
+    return (sh["j"] + int(sh["scene"]["id"])) % 10 < round(style.get("video_share", 0.6) * 10)
+
+
+def gather(sh, order, style, used, n):
+    """up to n distinct candidates for a shot, preferred kind first"""
+    wv = want_video_for(sh, style)
+    out, seen = [], set()
+    for pref in (wv, not wv):
+        for q in sh["scene"]["queries"]:
+            for src in order:
+                for c in search(src, q, pref):
+                    if c["id"] in used or c["id"] in seen:
+                        continue
+                    is_vid = c["kind"] in ("video", "remote_video", "nasa_video")
+                    if is_vid != pref:
+                        continue
+                    seen.add(c["id"])
+                    out.append({**c, "query": q, "source": src})
+                    if len(out) >= n:
+                        return out
+    return out
+
+
+# ---------- mode: candidates ----------
+
+def contact_sheets(job, rows, per_shot):
+    from PIL import Image, ImageDraw, ImageFont
+    fdir = ASSETS_DIR / "fonts"
+    f_small = ImageFont.truetype(str(fdir / "Inter.ttf"), 18)
+    f_big = ImageFont.truetype(str(fdir / "Inter.ttf"), 22)
+    TW, TH, LW, RH, PER = 400, 225, 330, 262, 4
+    sheets = []
+    cdir = job / "candidates"
+    for si in range(0, len(rows), PER):
+        chunk = rows[si:si + PER]
+        img = Image.new("RGB", (LW + per_shot * (TW + 10) + 10, len(chunk) * RH + 10), (24, 24, 28))
+        d = ImageDraw.Draw(img)
+        for r, (sh, cands) in enumerate(chunk):
+            y = 10 + r * RH
+            d.text((12, y), sh["sid"], font=f_big, fill=(255, 210, 0))
+            words, line, ly = sh["scene"]["text"].split(), "", y + 34
+            for w in words:
+                if d.textlength(line + " " + w, font=f_small) > LW - 24:
+                    d.text((12, ly), line.strip(), font=f_small, fill=(230, 230, 230))
+                    ly += 22
+                    line = ""
+                    if ly > y + RH - 30:
+                        break
+                line += " " + w
+            if ly <= y + RH - 30:
+                d.text((12, ly), line.strip(), font=f_small, fill=(230, 230, 230))
+            for k, c in enumerate(cands):
+                x = LW + k * (TW + 10)
+                tp = cdir / "thumbs" / f"{sh['sid']}_{c['cid']}.jpg"
+                try:
+                    th = Image.open(tp).convert("RGB")
+                    th.thumbnail((TW, TH))
+                    img.paste(th, (x + (TW - th.width) // 2, y + (TH - th.height) // 2))
+                except Exception:
+                    d.rectangle([x, y, x + TW, y + TH], outline=(90, 90, 90))
+                    d.text((x + 140, y + 100), "no preview", font=f_small, fill=(150, 150, 150))
+                kind = "VIDEO" if c["kind"] in ("video", "remote_video", "nasa_video") else "PHOTO"
+                d.rectangle([x, y + TH, x + TW, y + TH + 28], fill=(0, 0, 0))
+                d.text((x + 6, y + TH + 3), f"{c['cid']}  {kind}  {c['source']}", font=f_small, fill=(255, 210, 0))
+        p = cdir / f"sheet_{si // PER + 1:02d}.jpg"
+        img.save(p, quality=85)
+        sheets.append(str(p))
+    return sheets
+
+
+def mode_candidates(a):
+    job, style, tl, order, shots = setup(a)
+    cdir = job / "candidates"
+    (cdir / "thumbs").mkdir(parents=True, exist_ok=True)
+    used, rows, table = set(), [], {}
+    for sh in shots:
+        if sh["mode"] in ("muse_image", "muse_video", "ai33_image"):
+            continue
+        cands = gather(sh, order, style, used, a.per_shot)
+        keep = []
+        for k, c in enumerate(cands, 1):
+            c["cid"] = f"c{k}"
+            if c.get("thumb"):
+                try:
+                    download(c["thumb"], cdir / "thumbs" / f"{sh['sid']}_{c['cid']}.jpg", "thumb", max_mb=5, timeout=60, tries=2)
+                except StepError:
+                    pass
+            keep.append(c)
+        for c in keep[:1]:
+            used.add(c["id"])   # spread variety: the first candidate is not offered again
+        table[sh["sid"]] = keep
+        rows.append((sh, keep))
+    write_json(job / "candidates.json", table)
+    sheets = contact_sheets(job, rows, a.per_shot)
+    empty = [s for s, c in table.items() if not c]
+    return {"next": "rank", "sheets": sheets, "shots": len(table), "shots_without_candidates": empty,
+            "picks_file": str(job / "picks.json")}
+
+
+# ---------- mode: fetch / auto ----------
+
+def mode_fetch(a):
+    job, style, tl, order, shots = setup(a)
+    media_dir = job / "media"
+    media_dir.mkdir(exist_ok=True)
+    manifest = read_json(job / "media.json", default={"shots": {}})
+    used = {v["id"] for v in manifest["shots"].values() if v.get("id")}
+    picks, table = {}, {}
+    if a.mode == "fetch" and (job / (a.picks or "picks.json")).exists():
+        picks = read_json(job / (a.picks or "picks.json"))
+        table = read_json(job / "candidates.json")
+        bad = [s for s, p in picks.items() if p.get("pick") and not any(c["cid"] == p["pick"] for c in table.get(s, []))]
+        if bad:
+            raise StepError("fetch", f"picks.json names candidates that don't exist: {bad[:8]}", retry=False)
 
     ai_used = sum(1 for v in manifest["shots"].values() if v.get("source") == "ai33_image")
-    needs_muse, failed, reused = [], [], 0
-    video_share = style.get("video_share", 0.6)
-
-    for sc in tl["scenes"]:
-        mode = sc.get("visual") or a.visuals
-        for j, sh in enumerate(sc["shots"]):
-            sid = f"s{int(sc['id']):04d}_{j}"
-            have = existing(media_dir, sid)
-            if have:
-                manifest["shots"].setdefault(sid, {"file": have.name, "source": "existing"})
-                manifest["shots"][sid]["file"] = have.name
-                continue
-            if mode in ("muse_image", "muse_video"):
-                needs_muse.append({"shot": sid, "kind": mode, "dur": sh["dur"], "text": sc["text"][:300],
-                                   "queries": sc["queries"], "save_as": f"media/{sid}." + ("png" if mode == "muse_image" else "mp4")})
-                continue
-            if mode == "ai33_image":
-                if ai_used >= a.ai_images_max:
-                    mode = "mixed"
-                else:
-                    prompt = f"{style['ai_image_prompt']} {sc['queries'][0]}. {sc['text'][:300]}"
-                    r = run([sys.executable, str(Path(__file__).parent / "ai33.py"), "image", "--job", str(job),
-                             "--prompt", prompt, "--out", f"media/{sid}.png"], "ai_image", timeout=1500)
-                    manifest["shots"][sid] = {"file": f"{sid}.png", "source": "ai33_image", "id": f"ai33-{sid}",
-                                              "license": "AI generated (AI33)", "author": "", "page": ""}
-                    ai_used += 1
-                    write_json(job / "media.json", manifest)
-                    continue
-
-            want_video = (j + int(sc["id"])) % 10 < round(video_share * 10)
-            picked = None
-            for q in sc["queries"]:
-                for src in order:
-                    for wv in ((want_video, not want_video) if src in ("pexels", "pixabay") else (want_video,)):
-                        for c in search(src, q, wv):
-                            if c["id"] in used:
-                                continue
-                            p = get_asset(c, media_dir / sid, sh["dur"])
-                            if p:
-                                picked = (c, p)
-                                break
-                        if picked:
-                            break
-                    if picked:
-                        break
-                if picked:
-                    break
-            if not picked:  # every candidate used: allow a repeat of this query's best asset
-                for q in sc["queries"]:
-                    for src in order:
-                        for c in search(src, q, want_video)[:3]:
-                            p = get_asset(c, media_dir / sid, sh["dur"])
-                            if p:
-                                picked = (c, p)
-                                reused += 1
-                                break
-                        if picked:
-                            break
-                    if picked:
-                        break
-            if not picked:
-                failed.append({"shot": sid, "queries": sc["queries"]})
-                continue
-            c, p = picked
-            used.add(c["id"])
-            manifest["shots"][sid] = {"file": p.name, "source": c["id"].split("-")[0], "id": c["id"],
-                                      "page": c.get("page", ""), "author": c.get("author", ""), "license": c.get("license", "")}
+    needs_muse, failed, reused, from_picks = [], [], 0, 0
+    for sh in shots:
+        sid, sc, mode = sh["sid"], sh["scene"], sh["mode"]
+        have = existing(media_dir, sid)
+        if have:
+            manifest["shots"].setdefault(sid, {"file": have.name, "source": "existing"})
+            manifest["shots"][sid]["file"] = have.name
+            continue
+        if mode in ("muse_image", "muse_video"):
+            needs_muse.append({"shot": sid, "kind": mode, "dur": sh["dur"], "text": sc["text"][:300], "queries": sc["queries"],
+                               "save_as": f"media/{sid}." + ("png" if mode == "muse_image" else "mp4")})
+            continue
+        if mode == "ai33_image" and ai_used < a.ai_images_max:
+            prompt = f"{style['ai_image_prompt']} {sc['queries'][0]}. {sc['text'][:300]}"
+            run([sys.executable, str(Path(__file__).parent / "ai33.py"), "image", "--job", str(job),
+                 "--prompt", prompt, "--out", f"media/{sid}.png"], "ai_image", timeout=1500)
+            manifest["shots"][sid] = {"file": f"{sid}.png", "source": "ai33_image", "id": f"ai33-{sid}",
+                                      "license": "AI generated (AI33)", "author": "", "page": ""}
+            ai_used += 1
             write_json(job / "media.json", manifest)
-            log(f"{sid}: {c['id']}")
+            continue
 
-    total = sum(len(s["shots"]) for s in tl["scenes"])
-    # a few empty shots: hold the previous shot's picture instead of failing the whole video
+        picked = None
+        p = picks.get(sid) or {}
+        if p.get("pick") and float(p.get("score", 10)) >= 6:
+            c = next(c for c in table[sid] if c["cid"] == p["pick"])
+            got = get_asset(c, media_dir / sid, sh["dur"])
+            if got:
+                picked, from_picks = (c, got), from_picks + 1
+            else:   # pick failed to download: try the next best ranked candidates
+                for alt in p.get("backup", []):
+                    c = next((c for c in table[sid] if c["cid"] == alt), None)
+                    got = c and get_asset(c, media_dir / sid, sh["dur"])
+                    if got:
+                        picked = (c, got)
+                        break
+        if not picked:
+            for c in gather(sh, order, style, used, 8):
+                got = get_asset(c, media_dir / sid, sh["dur"])
+                if got:
+                    picked = (c, got)
+                    break
+        if not picked:
+            failed.append({"shot": sid, "queries": sc["queries"]})
+            continue
+        c, got = picked
+        used.add(c["id"])
+        manifest["shots"][sid] = {"file": got.name, "source": c["id"].split("-")[0], "id": c["id"], "page": c.get("page", ""),
+                                  "author": c.get("author", ""), "license": c.get("license", ""),
+                                  "score": p.get("score") if p.get("pick") == c.get("cid") else None}
+        write_json(job / "media.json", manifest)
+        log(f"{sid}: {c['id']}")
+
+    total = len(shots)
     if failed and len(failed) <= max(1, int(total * 0.15)):
-        order_ids = [f"s{int(sc['id']):04d}_{j}" for sc in tl["scenes"] for j in range(len(sc["shots"]))]
+        ids = [s["sid"] for s in shots]
         for f in failed:
-            i = order_ids.index(f["shot"])
-            donor = next((order_ids[k] for k in list(range(i - 1, -1, -1)) + list(range(i + 1, len(order_ids)))
-                          if order_ids[k] in manifest["shots"]), None)
+            i = ids.index(f["shot"])
+            donor = next((ids[k] for k in list(range(i - 1, -1, -1)) + list(range(i + 1, len(ids))) if ids[k] in manifest["shots"]), None)
             if donor:
                 src = media_dir / manifest["shots"][donor]["file"]
-                dst = media_dir / (f["shot"] + src.suffix if not src.name.endswith(".src.mp4") else f["shot"] + ".src.mp4")
+                dst = media_dir / (f["shot"] + (".src.mp4" if src.name.endswith(".src.mp4") else src.suffix))
                 dst.write_bytes(src.read_bytes())
                 manifest["shots"][f["shot"]] = {**manifest["shots"][donor], "file": dst.name, "filled_from": donor}
                 reused += 1
         failed = [f for f in failed if f["shot"] not in manifest["shots"]]
 
     write_json(job / "media.json", manifest)
-    credits = ["# Credits", "", "Footage and images used in this video:", ""]
-    seen = set()
+    credits, seen = ["# Credits", "", "Footage and images used in this video:", ""], set()
     for v in manifest["shots"].values():
         if v.get("id") and v["id"] not in seen and v.get("page"):
             seen.add(v["id"])
             credits.append(f"- {v.get('author') or 'Unknown'}, {v.get('license')}: {v['page']}")
+    if any(str(v.get("id", "")).startswith("nasa-") for v in manifest["shots"].values()):
+        credits += ["", "NASA material is used under NASA's media guidelines; NASA does not endorse this video."]
     (job / "CREDITS.md").write_text("\n".join(credits) + "\n", encoding="utf-8")
 
     if needs_muse:
         write_json(job / "needs_muse.json", needs_muse)
         raise StepError("fetch_needs_muse", f"{len(needs_muse)} shots need Muse-made media: make them as listed in "
-                                            f"needs_muse.json, then run fetch_media.py again", retry=True)
+                                            f"needs_muse.json, then run this again", retry=True)
     if failed:
         write_json(job / "fetch_failed.json", failed)
         raise StepError("fetch", f"{len(failed)}/{total} shots found nothing: rewrite their queries in plan.json "
                                  f"(see fetch_failed.json), rebuild the timeline and run again", retry=True)
-    return {"shots": total, "reused_assets": reused, "ai_images": ai_used, "credits": str(job / "CREDITS.md")}
+    kinds = {"video": 0, "image": 0}
+    for v in manifest["shots"].values():
+        kinds["video" if str(v.get("file", "")).endswith(".mp4") else "image"] += 1
+    return {"shots": total, "from_picks": from_picks, "videos": kinds["video"], "images": kinds["image"],
+            "reused_assets": reused, "ai_images": ai_used, "credits": str(job / "CREDITS.md")}
 
 
 def cli():
@@ -326,8 +493,14 @@ def cli():
     ap.add_argument("--style", required=True)
     ap.add_argument("--visuals", default="mixed",
                     choices=["stock", "archive", "mixed", "ai33_image", "muse_image", "muse_video"])
+    ap.add_argument("--mode", default="auto", choices=["candidates", "fetch", "auto"])
+    ap.add_argument("--per-shot", type=int, default=4)
+    ap.add_argument("--picks", default="picks.json")
     ap.add_argument("--ai-images-max", type=int, default=10)
-    return main(ap.parse_args())
+    a = ap.parse_args()
+    if not 2 <= a.per_shot <= 6:
+        raise StepError("fetch", "--per-shot must be 2-6", retry=False)
+    return mode_candidates(a) if a.mode == "candidates" else mode_fetch(a)
 
 
 if __name__ == "__main__":

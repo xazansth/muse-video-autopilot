@@ -226,6 +226,13 @@ def download(url, dest, step, max_mb=400, timeout=300, tries=6):
         except StepError:
             tmp.unlink(missing_ok=True)
             raise
+        except urllib.error.HTTPError as e:
+            if e.code != 429 and e.code < 500:   # 4xx is permanent: retrying only wastes time
+                tmp.unlink(missing_ok=True)
+                raise StepError(step, f"HTTP {e.code} downloading {url[:100]}", retry=False)
+            log(f"download HTTP {e.code} - retry {attempt}/{tries}")
+            time.sleep(delay)
+            delay = min(delay * 2, 60)
         except Exception as e:
             if _is_cert_error(e):
                 tmp.unlink(missing_ok=True)

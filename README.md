@@ -1,58 +1,64 @@
 # Muse Video Autopilot
 
-A skill for [Muse](https://muse.ai) that turns a Google Sheet into finished YouTube videos.
+A skill for [Muse](https://muse.ai) that turns a Google Sheet into finished, professionally edited YouTube videos.
 
 Add a row with a **title**, or a title plus your **script** or your **voice-over**. Twice a day Muse picks up new rows and does the rest:
 1. Researches and writes the script (title-only rows)
-2. Voices it with **AI33** (your voice ID)
-3. Plans scenes and finds free-licence footage (Pexels, Pixabay, Wikimedia Commons, Internet Archive), or AI images/video if you choose
-4. Edits it in your chosen style: motion, colour grade, pop-up key words, transitions, music
-5. Renders a 1920×1080 video (up to 60 min) and puts it in your Google Drive with the script, voice, credits and a description
+2. Voices it with **AI33** (your voice ID), with a transcript for timing
+3. Plans scenes and on-screen text, finds free-licence footage (Pexels, Pixabay, Wikimedia Commons, Internet Archive, NASA), and **looks at the candidates and picks the best**, or uses AI images/video if you choose
+4. Edits it in your chosen style:
+   - animated text: typed date stamps, lower thirds, counters that count up, highlights, quote cards
+   - an intro title card and chapter cards
+   - word-by-word captions
+   - transitions: whip, zoom punch, flash, glitch, light leak, film burn, fade
+   - camera moves, colour grade, music and sound effects
+5. Renders 1920×1080 (up to 60 min) and puts it in Google Drive with the script, voice, credits and a description
 6. Writes the link and status back into the sheet
 
-There are no questions during a run. Every step is checked, failures are written into the row with the exact reason and retried on the next run, and the other rows carry on.
+There are no questions during a run. Every step is checked, failures go into the row with the exact reason and are retried on the next run, and the other rows carry on. The skill **updates itself** from this repo: each run installs the newest version, tests it, and rolls back if the test fails.
 
 ## Styles
 | Style | Look |
 |---|---|
-| `history_documentary` | Warm sepia, slow push-ins on archive photos and maps, serif labels |
-| `true_crime_mystery` | Dark, cold, desaturated, slow creeping zooms, red typewriter labels |
-| `explainer_facts` | Bright, quick cuts, big yellow keywords centred on screen |
-| `business_biography` | Clean neutral grade, steady footage, navy lower-third labels |
+| `history_documentary` | Warm sepia, slow push-ins on archive photos and maps, light leaks and film burns, serif titles, typed date stamps, gold lower thirds |
+| `true_crime_mystery` | Letterboxed, dark and cold, glitch and flash cuts, typewriter case labels, red evidence stamps, word-by-word captions |
+| `explainer_facts` | Bright and fast, video-first, whip pans and zoom punches, big counters and keywords, punchy uppercase captions |
+| `business_biography` | Clean and confident, whip and fade cuts, navy lower thirds, counting money figures, timeline date stamps |
 
-Add your own: copy a file in `muse_video_autopilot/styles/`, change it, and give it a new `name`.
+Each style is one JSON file in `muse_video_autopilot/styles/` (grade, motion, transition mix, text system, captions, sound map). Copy one and change it to make a new style. Push it here and every install picks it up on its next run.
 
 ## Setup (about 10 minutes, once per person)
 1. **Muse → Settings → Connectors:** connect **Google Drive** and **Google Sheets**.
-2. Install the skill: send Muse this message:
+2. Send Muse:
    > Install the skill from https://github.com/xazansth/muse-video-autopilot (folder `muse_video_autopilot`), then set up video autopilot.
 3. Muse asks for your keys through **secure links** (they go into Muse's Secure Vault, never into the sheet):
    - **AI33** API key (required)
-   - **Pexels** and **Pixabay** API keys (optional and free; much better stock footage)
+   - **Pexels** and **Pixabay** API keys (optional and free; much more real video footage)
 4. Give Muse your **AI33 voice ID** (or let it list voices for you to pick).
-5. Muse creates the **Video Autopilot** sheet and the Drive folders, runs a self-test, and schedules runs at **06:00 and 18:00**.
+5. Muse creates the **Video Autopilot** sheet and Drive folders, makes the sound-effect library, runs a self-test, and schedules runs at **06:00 and 18:00**.
 
-Then add titles to the `Videos` tab. To start right away, say **"run video autopilot"**. To see progress, say **"video autopilot status"**. To get the latest version of the skill, say **"update video autopilot"**.
+Then add titles to the `Videos` tab. To start right away, say **"run video autopilot"**. To see progress, say **"video autopilot status"**. To update now, say **"update video autopilot"**.
 
 ## The sheet (short version)
-`Videos`: **Title** (required) · Script · Audio · Style · Minutes · Visuals · Music · Voice ID · then the columns Muse fills: Status, Step, Error, Video Link…
-`Settings`: voice, defaults, folders, limits. Full reference: [sheet-schema.md](muse_video_autopilot/references/sheet-schema.md).
+`Videos`: **Title** (required) · Script · Audio · Style · Minutes · Visuals · Music · SFX · Captions · Voice ID · Notes, then the columns Muse fills: Status, Step, Error, Video Link…
+`Settings`: voice, defaults for every column, music folder, sound source, intro and chapter cards, footage ranking, limits, auto-update.
+The exact definition is [sheet_schema.json](muse_video_autopilot/references/sheet_schema.json), explained in [sheet-schema.md](muse_video_autopilot/references/sheet-schema.md). Older sheets are upgraded automatically: missing columns and settings are added, and nothing of yours is changed.
 
 To redo a video, set its Status to `REDO`. To skip one, set it to `SKIP`.
 
 ## Good to know
-- **Render time:** Muse's computer has no GPU, so a 10-minute video takes very roughly 1-3 hours. The self-test measures the real speed, and each run only starts videos that fit in its time.
-- **Licences:** footage comes only from free-licence sources. `CREDITS.md` and `description.txt` list the credits to paste into your YouTube description.
-- **Costs:** AI33 credits for voice (and for AI images/music if you choose them). Pexels, Pixabay, Wikimedia and Internet Archive are free.
+- **Render time:** Muse's computer has no GPU. The self-test measures the real speed, and each run only starts videos that fit in its time.
+- **Licences:** footage comes only from free-licence sources (never YouTube). `CREDITS.md` and `description.txt` list the credits for your YouTube description.
+- **Costs:** AI33 credits for voice (and for AI images, music or AI33 sound effects if you choose them). Pexels, Pixabay, Wikimedia, Internet Archive and NASA are free.
 
 ## Repo layout
 ```
 muse_video_autopilot/
-  SKILL.md            what Muse follows (Setup / Run / Status)
+  SKILL.md            what Muse follows (Setup / Run / Status / Update)
   skill.yaml
-  scripts/            ai33.py, plan.py, fetch_media.py, render.py, selftest.py, common.py, creds.py
+  scripts/            ai33.py  plan.py  fetch_media.py  render.py  gfx.py  fx.py  update.py  selftest.py  common.py  creds.py
   styles/             one JSON per style
-  references/         sheet schema, script guide, pipeline rules, AI33 API, troubleshooting
+  references/         sheet schema (json + md), script guide, pipeline rules, AI33 API, troubleshooting
   assets/fonts/       open-licence fonts (OFL / Apache 2.0, licences included)
 ```
 

@@ -18,8 +18,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import creds  # noqa: E402
 from common import ASSETS_DIR, STYLES_DIR, StepError, http, main_wrap, run  # noqa: E402
 
-REQ_STYLE_KEYS = {"name", "label", "description", "pace", "video_share", "sources", "grade", "motion",
-                  "transition", "text", "music", "ai_image_prompt", "planner_hint"}
+REQ_STYLE_KEYS = {"name", "label", "description", "pace", "video_share", "sources", "grade", "motion", "transitions",
+                  "gfx", "kind_map", "sfx_map", "captions_default", "music", "ai_image_prompt", "planner_hint"}
+KNOWN_TRANSITIONS = {"cut", "fade", "flash", "whip", "zoom_punch", "glitch", "light_leak", "film_burn"}
+
+
+def style_fonts(s):
+    g = s["gfx"]
+    fonts = {g["font"], g.get("stamp_font", g["font"])}
+    for sub in ("lower_third", "caption", "title_card", "quote"):
+        d = g.get(sub) or {}
+        for k in ("font", "sub_font", "mark_font"):
+            if d.get(k):
+                fonts.add(d[k])
+    return fonts
 
 
 def check(name, fn, checks, required=True):
@@ -38,7 +50,8 @@ def tools():
         if not shutil.which(t):
             raise StepError("tools", f"{t} not installed")
     v = run(["ffmpeg", "-hide_banner", "-filters"], "tools")
-    missing = [f for f in ("zoompan", "drawtext", "sidechaincompress", "loudnorm", "blackdetect", "vignette", "colorbalance")
+    missing = [f for f in ("zoompan", "sidechaincompress", "loudnorm", "blackdetect", "vignette", "colorbalance", "gblur",
+                           "rgbashift", "overlay", "fade", "amix", "adelay", "aevalsrc", "acrusher", "alimiter")
                if f" {f} " not in v]
     if missing:
         raise StepError("tools", f"ffmpeg lacks filters: {', '.join(missing)}")
@@ -54,8 +67,13 @@ def styles():
             raise StepError("styles", f"{p.name} missing {sorted(miss)}")
         if s["name"] != p.stem:
             raise StepError("styles", f"{p.name}: name must be '{p.stem}'")
-        if not (ASSETS_DIR / "fonts" / s["text"]["font"]).exists():
-            raise StepError("styles", f"{p.name}: font {s['text']['font']} missing")
+        for f in style_fonts(s):
+            if not (ASSETS_DIR / "fonts" / f).exists():
+                raise StepError("styles", f"{p.name}: font {f} missing")
+        for pool in ("scene", "shot"):
+            bad = [t for t, _ in s["transitions"][pool] if t not in KNOWN_TRANSITIONS]
+            if bad:
+                raise StepError("styles", f"{p.name}: unknown transitions {bad}")
         names.append(s["name"])
     if not names:
         raise StepError("styles", "no styles")
@@ -73,21 +91,24 @@ def test_render():
              str(job / "media" / "s0001_0.jpg")], "selftest")
         run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=30", "-t", "8",
              "-c:v", "libx264", str(job / "media" / "s0002_0.src.mp4")], "selftest")
-        tl = {"duration": 12.0, "timing_source": "test", "style": "history_documentary", "scenes": [
-            {"id": 1, "start": 0, "end": 6, "dur": 6, "text": "a", "queries": ["x"], "pop_text": "Self test", "visual": "",
-             "shots": [{"start": 0, "end": 6, "dur": 6}]},
-            {"id": 2, "start": 6, "end": 12, "dur": 6, "text": "b", "queries": ["x"], "pop_text": "", "visual": "",
+        tl = {"duration": 12.0, "timing_source": "test", "style": "explainer_facts", "scenes": [
+            {"id": 1, "start": 0, "end": 6, "dur": 6, "text": "one two three four five six", "queries": ["x"], "pop_text": "1,000 tests",
+             "text_type": "number", "pop_sub": "", "chapter": "", "visual": "", "shots": [{"start": 0, "end": 6, "dur": 6}]},
+            {"id": 2, "start": 6, "end": 12, "dur": 6, "text": "seven eight nine ten eleven twelve", "queries": ["x"],
+             "pop_text": "Self test", "text_type": "name", "pop_sub": "All systems", "chapter": "", "visual": "",
              "shots": [{"start": 6, "end": 12, "dur": 6}]}]}
         (job / "timeline.json").write_text(json.dumps(tl))
         (job / "media.json").write_text(json.dumps({"shots": {"s0001_0": {"file": "s0001_0.jpg"},
                                                               "s0002_0": {"file": "s0002_0.src.mp4"}}}))
         t0 = time.time()
-        out = run([sys.executable, str(here / "render.py"), "--job", str(job), "--style", "history_documentary"],
-                  "selftest", timeout=1800)
+        out = run([sys.executable, str(here / "render.py"), "--job", str(job), "--style", "explainer_facts",
+                   "--captions", "kinetic", "--title", "Self test", "--sfx", "on"], "selftest", timeout=1800)
         took = time.time() - t0
         res = json.loads(out.strip().splitlines()[-1])
         if not res.get("ok"):
             raise StepError("selftest", f"test render failed: {res.get('error')}")
+        if res.get("text_items", 0) < 2 or res.get("caption_pages", 0) < 1 or res.get("sfx_events", 0) < 1:
+            raise StepError("selftest", f"test render is missing text, captions or sound effects: {res}")
         return {"seconds": round(took, 1), "render_speed": round(took / 12.0, 2)}
 
 

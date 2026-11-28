@@ -1,153 +1,346 @@
-"""Render the video: one segment per shot, joined, voice + music mixed, checked.
+"""Render the video (v2): shots with motion + grade + transitions, animated text, captions,
+light leaks, intro / chapter cards, music + sound effects. Checked at the end.
 
-  python3 render.py --job <dir> --style <style> [--music none|file] [--no-text] [--no-qc]
+  python3 render.py --job <dir> --style <style>
+        [--music none|music.mp3] [--sfx on|off] [--sfx-source builtin|ai33]
+        [--captions none|keywords|kinetic|full|style] [--title "Video title"] [--intro on|off]
+        [--chapters on|off] [--no-qc]
 
-Inputs in <job>: timeline.json, media.json + media/, voice.mp3, optional music.mp3.
+Inputs in <job>: timeline.json, media.json + media/, voice.mp3, optional transcript.srt, music file.
 Output: <job>/out/video.mp4 (1920x1080, 30 fps, H.264 + AAC, -14 LUFS).
 
-Built for a small CPU: every shot is its own short ffmpeg run, saved as render/seg_NNNN.mp4
-with a .ok marker, so a stopped run carries on where it was. Frame counts come from the
-timeline (no drift), so picture and voice stay in sync over an hour.
-Final checks: video and audio streams present, 1920x1080, length = voice length (+-1 s),
-no black stretch over 2 s (unless --no-qc).
+Every shot is its own short ffmpeg run (render/seg_NNNNN.mp4). A segment's .ok marker holds a
+hash of exactly how it was made, so a stopped run resumes and a changed shot re-renders alone.
 """
 import argparse
+import hashlib
+import json
+import random
 import re
-import shutil
 import sys
 import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import fx  # noqa: E402
+import gfx  # noqa: E402
 from common import ASSETS_DIR, StepError, load_style, log, main_wrap, need_tool, probe, read_json, run, write_json  # noqa: E402
 
 FPS = 30
 W, H = 1920, 1080
-ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-pix_fmt", "yuv420p", "-r", str(FPS), "-g", "60",
-       "-maxrate", "9M", "-bufsize", "18M"]
+ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-r", str(FPS), "-g", "60",
+       "-maxrate", "10M", "-bufsize", "20M"]
+STRONG = {"whip", "zoom_punch", "flash", "glitch", "film_burn"}
 
+
+# ---------- look ----------
 
 def sepia_mixer(s):
-    if not s:
-        return None
     sep = [[.393, .769, .189], [.349, .686, .168], [.272, .534, .131]]
     m = [[(1 - s) * (1 if i == j else 0) + s * sep[i][j] for j in range(3)] for i in range(3)]
-    return ("colorchannelmixer=" + ":".join(f"{c}{d}={m[i][j]:.3f}" for i, c in enumerate("rgb")
-                                             for j, d in enumerate("rgb")))
+    return "colorchannelmixer=" + ":".join(f"{c}{d}={m[i][j]:.3f}" for i, c in enumerate("rgb") for j, d in enumerate("rgb"))
 
 
 def look_filters(style):
     g = style["grade"]
     f = [f"eq=contrast={g.get('contrast', 1)}:brightness={g.get('brightness', 0)}:"
          f"saturation={g.get('saturation', 1)}:gamma={g.get('gamma', 1)}"]
-    sm = sepia_mixer(g.get("sepia", 0))
-    if sm:
-        f.append(sm)
+    if g.get("sepia"):
+        f.append(sepia_mixer(g["sepia"]))
     if g.get("extra"):
         f.append(g["extra"])
     if g.get("vignette"):
         f.append(f"vignette=angle={g['vignette']}")
     if g.get("grain"):
         f.append(f"noise=alls={int(g['grain'])}:allf=t")
+    lb = style.get("letterbox", 0)
+    if lb:
+        f.append(f"drawbox=x=0:y=0:w=iw:h={lb}:color=black:t=fill,drawbox=x=0:y=ih-{lb}:w=iw:h={lb}:color=black:t=fill")
     return f
 
 
-def color(c):
-    c = c.strip()
-    return "0x" + c[1:] if c.startswith("#") else c
+# ---------- media prep ----------
 
-
-def text_filter(style, txt_rel, n_frames):
-    t = style["text"]
-    T1 = min(t.get("show_s", 2.6) + 0.35, n_frames / FPS - 0.2)
-    T0 = 0.35
-    if T1 - T0 < 1.0:
-        return None
-    pos = {"lower_left": ("90", "h-th-130"), "center": ("(w-tw)/2", "(h-th)/2"),
-           "top_left": ("90", "110"), "lower_center": ("(w-tw)/2", "h-th-140")}[t.get("position", "lower_left")]
-    fade = 0.3
-    alpha = (f"if(lt(t,{T0}),0,if(lt(t,{T0 + fade}),(t-{T0})/{fade},"
-             f"if(lt(t,{T1 - fade}),1,if(lt(t,{T1}),({T1}-t)/{fade},0))))")
-    parts = [f"fontfile=fonts/{t['font']}", f"textfile={txt_rel}", f"fontsize={t['size']}",
-             f"fontcolor={color(t['color'])}", f"x={pos[0]}", f"y={pos[1]}", f"alpha='{alpha}'"]
-    if t.get("box"):
-        parts += ["box=1", f"boxcolor={color(t['box'])}", f"boxborderw={t.get('box_pad', 24)}"]
-    if t.get("border"):
-        parts += [f"borderw={t['border']}", f"bordercolor={color(t.get('border_color', '#000000'))}"]
-    return "drawtext=" + ":".join(parts)
-
-
-def shot_cmd(src, info, n_frames, k, style, txt_rel, fade_d, out_rel):
-    D = n_frames / FPS
-    look = look_filters(style)
-    motion = style["motion"]
-    if info["is_image"] or not info["duration"]:
-        z = motion.get("zoom", 0.06)
-        N = n_frames
-        zin = k % 2 == 0
-        zexpr = f"1+{z}*on/{N}" if zin else f"{1 + z}-{z}*on/{N}"
-        if motion.get("pan") and k % 3 == 2:   # every third still pans across instead
-            zexpr = f"{1 + z}"
-            xexpr = f"(iw-iw/zoom)*on/{N}"
-        else:
-            xexpr = "iw/2-(iw/zoom/2)"
-        base = (f"scale={int(W * 1.5)}:{int(H * 1.5)}:force_original_aspect_ratio=increase,"
-                f"crop={int(W * 1.5)}:{int(H * 1.5)},setsar=1,"
-                f"zoompan=z='{zexpr}':x='{xexpr}':y='ih/2-(ih/zoom/2)':d={N}:s={W}x{H}:fps={FPS}")
-        inp = ["-i", src]
+def prep_image(src, out):
+    """Any still -> 2880x1620 (16:9, 1.5x for smooth motion). Portrait / odd shapes get a blurred fill."""
+    if out.exists():
+        return out
+    info = probe(src)
+    ar = info["width"] / max(1, info["height"])
+    if 1.55 <= ar <= 2.0:
+        vf = "scale=2880:1620:force_original_aspect_ratio=increase,crop=2880:1620,setsar=1"
+        cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(src), "-vf", vf, "-frames:v", "1", "-q:v", "2", str(out)]
     else:
-        start = 0.5 if info["duration"] > D + 1.5 else 0
-        base = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,fps={FPS}"
-        inp = ["-ss", str(start), "-stream_loop", "-1", "-i", src]
-    chain = [base] + look
-    if txt_rel:
-        tf = text_filter(style, txt_rel, n_frames)
-        if tf:
-            chain.append(tf)
-    if fade_d > 0 and D > 2 * fade_d + 0.4:
-        chain += [f"fade=t=in:st=0:d={fade_d}", f"fade=t=out:st={D - fade_d:.3f}:d={fade_d}"]
-    chain.append("format=yuv420p")
-    return ["ffmpeg", "-y", "-v", "error", *inp, "-map", "0:v:0", "-vf", ",".join(chain), "-frames:v", str(n_frames),
-            "-an", "-dn", "-sn", "-map_metadata", "-1", *ENC, out_rel]
-
-
-def mix_audio(job, style, music):
-    out = job / "render" / "audio.m4a"
-    dur = probe(job / "voice.mp3")["duration"]
-    norm = "loudnorm=I=-14:TP=-1.5:LRA=11"
-    if music:
-        vol = style["music"].get("volume_db", -20)
-        fc = (f"[0:a]aresample=48000,asplit=2[v1][v2];"
-              f"[1:a]aresample=48000,volume={vol}dB,afade=t=in:d=2[m];"
-              f"[m][v1]sidechaincompress=threshold=0.04:ratio=5:attack=25:release=500[md];"
-              f"[v2][md]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
-              f"afade=t=out:st={max(0, dur - 3):.2f}:d=3,{norm}[a]")
-        cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(job / "voice.mp3"), "-stream_loop", "-1", "-i", str(music),
-               "-filter_complex", fc, "-map", "[a]", "-t", f"{dur:.3f}", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", str(out)]
-    else:
-        cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(job / "voice.mp3"), "-af", f"aresample=48000,{norm}",
-               "-c:a", "aac", "-b:a", "192k", "-ar", "48000", str(out)]
-    run(cmd, "render_audio", timeout=3600)
+        fc = ("[0:v]split=2[a][b];[a]scale=2880:1620:force_original_aspect_ratio=increase,crop=2880:1620,"
+              "gblur=sigma=40,eq=brightness=-0.12:saturation=0.8[bg];"
+              "[b]scale=2880:1620:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1")
+        cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(src), "-filter_complex", fc, "-frames:v", "1", "-q:v", "2", str(out)]
+    run(cmd, "render_prep", timeout=300)
     return out
 
+
+# ---------- transitions ----------
+
+def pick_transitions(shots, style):
+    tr = style["transitions"]
+    out = []
+    prev = None
+    for i in range(len(shots) - 1):
+        pool = tr["scene"] if shots[i + 1]["scene_start"] else tr["shot"]
+        rnd = random.Random(1000 + i)
+        names = [n for n, w in pool for _ in range(int(w))]
+        t = rnd.choice(names) if names else "cut"
+        if t == prev and t in STRONG and len(set(names)) > 1:
+            t = rnd.choice([n for n in names if n != t])
+        out.append(t)
+        prev = t
+    return out   # out[i] = transition between shot i and i+1
+
+
+def fx_in(t, style):
+    d = style["transitions"].get("dur", 0.4)
+    return {"fade": [f"fade=t=in:st=0:d={d}"],
+            "flash": ["fade=t=in:st=0:d=0.3:color=white"],
+            "whip": ["gblur=sigma=50:sigmaV=0:enable='lt(t,0.13)'"],
+            "glitch": ["rgbashift=rh=-16:bh=16:gv=6:enable='lt(t,0.2)'", "noise=alls=45:allf=t:enable='lt(t,0.12)'"]}.get(t, [])
+
+
+def fx_out(t, D, style):
+    d = style["transitions"].get("dur", 0.4)
+    return {"fade": [f"fade=t=out:st={max(0, D - d):.3f}:d={d}"],
+            "flash": [f"fade=t=out:st={max(0, D - 0.07):.3f}:d=0.07:color=white"],
+            "whip": [f"gblur=sigma=50:sigmaV=0:enable='gte(t,{D - 0.13:.3f})'"],
+            "glitch": [f"rgbashift=rh=14:bh=-14:enable='gte(t,{D - 0.1:.3f})'"]}.get(t, [])
+
+
+# ---------- text items ----------
+
+def keyword_items(tl, style, captions_on):
+    items = []
+    kmap = style.get("kind_map", {})
+    pos_shift = captions_on
+    for sc in tl["scenes"]:
+        if not sc.get("pop_text"):
+            continue
+        kind = kmap.get(sc.get("text_type") or "keyword", kmap.get("keyword", "pop"))
+        start = sc["start"] + 0.25
+        dur = min(style["gfx"].get("show_s", 2.8) + (1.2 if kind == "quote" else 0), max(1.2, sc["end"] - start - 0.1))
+        it = {"kind": kind, "text": sc["pop_text"], "sub": sc.get("pop_sub", ""), "start": start, "dur": dur}
+        eff = (style["gfx"].get("positions", {}).get(kind) or gfx.DEFAULT_POS.get(kind)
+               or style["gfx"].get("position", "lower_left"))          # same rule gfx.render_item uses
+        if pos_shift and eff in ("lower_left", "lower_center", "bottom"):
+            it["position"] = "mid_left" if kind in ("lower_third", "typewriter", "date_stamp") else "upper_center"
+        items.append(it)
+    return items
+
+
+def word_times(job, tl):
+    """[(word, t0, t1)] for the whole voice-over: from transcript.srt cues, else scene timings."""
+    cues = []
+    srt = job / "transcript.srt"
+    if srt.exists():
+        for b in re.split(r"\n\s*\n", srt.read_text(encoding="utf-8", errors="replace").strip()):
+            m = re.search(r"(\d+):(\d+):(\d+)[,.](\d+)\s*-->\s*(\d+):(\d+):(\d+)[,.](\d+)", b)
+            if m:
+                g = [int(x) for x in m.groups()]
+                s = g[0] * 3600 + g[1] * 60 + g[2] + g[3] / 1000
+                e = g[4] * 3600 + g[5] * 60 + g[6] + g[7] / 1000
+                cues.append((s, e, " ".join(b[m.end():].split())))
+    if not cues:
+        cues = [(sc["start"], sc["end"], sc["text"]) for sc in tl["scenes"]]
+    out = []
+    for s, e, txt in cues:
+        ws = txt.split()
+        if not ws:
+            continue
+        L = sum(len(w) + 1 for w in ws)
+        t = s
+        for w in ws:
+            d = (e - s) * (len(w) + 1) / L
+            out.append((w, t, t + d))
+            t += d
+    return out
+
+
+def caption_items(words, style, mode):
+    cp = dict(style["gfx"].get("caption", {}))
+    maxw = cp.get("max_words", 6)
+    pages, cur = [], []
+    for k, (w, t0, t1) in enumerate(words):
+        gap = t0 - cur[-1][2] if cur else 0
+        if cur and (len(cur) >= maxw or gap > 0.6):
+            pages.append(cur)
+            cur = []
+        cur.append((w, t0, t1))
+        if re.search(r"[.!?]$", w) and len(cur) >= 2:
+            pages.append(cur)
+            cur = []
+    if cur:
+        pages.append(cur)
+    items = []
+    for i, pg in enumerate(pages):
+        start = max(0.0, pg[0][1] - 0.06)
+        end = pg[-1][2] + 0.25
+        if i + 1 < len(pages):
+            end = min(end, pages[i + 1][0][1] - 0.06)
+        if end - start < 0.4:
+            end = start + 0.4
+        items.append({"kind": "caption", "text": "", "start": start, "dur": end - start, "mode": mode,
+                      "words": [(w, t0 - start, t1 - start) for w, t0, t1 in pg]})
+    return items
+
+
+def card_items(tl, style, title, intro, chapters):
+    items = []
+    if intro and title:
+        items.append({"kind": "title", "text": title, "sub": style.get("intro", {}).get("sub", ""), "start": 0.0,
+                      "dur": min(style.get("intro", {}).get("dur", 3.6), tl["duration"] * 0.3)})
+    if chapters:
+        n = 0
+        for sc in tl["scenes"]:
+            if sc.get("chapter") and sc["start"] > 2:
+                n += 1
+                items.append({"kind": "chapter", "text": sc["chapter"], "number": n + 1 if intro else n,
+                              "start": sc["start"], "dur": min(style.get("chapter_dur", 2.8), sc["end"] - sc["start"])})
+    return items
+
+
+# ---------- sound effects ----------
+
+TEXT_SFX = {"pop": "pop", "slide_up": "swipe", "highlight": "swipe", "typewriter": "type", "date_stamp": "type",
+            "lower_third": "swipe", "counter": "tick", "quote": "paper", "title": "riser", "chapter": "hit_soft"}
+TRANS_SFX = {"whip": "whoosh", "zoom_punch": "hit", "flash": "flash", "glitch": "glitch",
+             "light_leak": "whoosh_soft", "film_burn": "whoosh_soft", "fade": None, "cut": None}
+
+
+def sfx_events(cuts, items, style, base_db):
+    smap = style.get("sfx_map", {})
+    ev = []
+    for t, tr in cuts:
+        name, gain = smap.get(tr) or [TRANS_SFX.get(tr), -10]
+        if name:
+            pre = {"whoosh": 0.25, "whoosh_soft": 0.4, "riser": 1.5}.get(name, 0.0)
+            ev.append((max(0.0, t - pre), name, gain + base_db))
+            if tr == "zoom_punch":
+                ev.append((max(0.0, t - 0.25), "whoosh", gain - 4 + base_db))
+    for it in items:
+        if it["kind"] == "caption":
+            continue
+        name, gain = smap.get("text_" + it["kind"]) or [TEXT_SFX.get(it["kind"]), -12]
+        if name:
+            if it["kind"] == "title":
+                ev.append((it["start"], "riser", gain + base_db))
+                ev.append((it["start"] + 1.0, "hit", gain - 2 + base_db))
+            else:
+                ev.append((it["start"] + 0.05, name, gain + base_db))
+    ev.sort()
+    out = []
+    for e in ev:   # no pile-ups: keep sounds at least 0.2 s apart (the louder wins)
+        if out and e[0] - out[-1][0] < 0.2:
+            if e[2] > out[-1][2]:
+                out[-1] = e
+            continue
+        out.append(e)
+    return out
+
+
+# ---------- audio mix ----------
+
+def mix_audio(job, style, music, sfx_wav, music_db=None):
+    out = job / "render" / "audio.m4a"
+    dur = probe(job / "voice.mp3")["duration"]
+    inputs = ["-i", str(job / "voice.mp3")]
+    fc = ["[0:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[v1][v2]"]
+    mix = ["[v2]"]
+    n = 1
+    if music:
+        vol = music_db if music_db is not None else style["music"].get("volume_db", -20)
+        inputs += ["-stream_loop", "-1", "-i", str(music)]
+        fc.append(f"[{n}:a]aresample=48000,aformat=channel_layouts=stereo,volume={vol}dB,afade=t=in:d=2[m]")
+        fc.append("[m][v1]sidechaincompress=threshold=0.04:ratio=5:attack=25:release=500[md]")
+        mix.append("[md]")
+        n += 1
+    else:
+        fc.append("[v1]anullsink")
+    if sfx_wav:
+        inputs += ["-i", str(sfx_wav)]
+        fc.append(f"[{n}:a]aresample=48000,aformat=channel_layouts=stereo[s]")
+        mix.append("[s]")
+        n += 1
+    fc.append("".join(mix) + f"amix=inputs={len(mix)}:duration=first:dropout_transition=0:normalize=0,"
+                             f"afade=t=out:st={max(0, dur - 3):.2f}:d=3,loudnorm=I=-14:TP=-1.5:LRA=11[a]")
+    run(["ffmpeg", "-y", "-v", "error", *inputs, "-filter_complex", ";".join(fc), "-map", "[a]", "-t", f"{dur:.3f}",
+         "-c:a", "aac", "-b:a", "192k", "-ar", "48000", str(out)], "render_audio", timeout=3600)
+    return out
+
+
+# ---------- one shot ----------
+
+def shot_graph(s, src, info, style, tin, tout, overlays):
+    """-> (input args, filter_complex). s: {frames, k, punch}. overlays: [(list, x, y, offset, scale_leak)]"""
+    N = s["frames"]
+    D = N / FPS
+    mo = style["motion"]
+    still = info["is_image"] or not info["duration"]
+    punch = tin == "zoom_punch"
+    if still:
+        z = mo.get("zoom", 0.06)
+        k = s["k"] % 5
+        P = "*(1+0.16*pow(max(0,1-on/9),2))" if punch else ""
+        if k in (0, 3):      # push in
+            zx, xx, yy = f"(1+{z}*on/{N}){P}", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
+        elif k == 1:         # pull out
+            zx, xx, yy = f"({1 + z}-{z}*on/{N}){P}", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
+        elif k == 2 and mo.get("pan", True):   # pan left -> right
+            zx, xx, yy = f"({1 + z}){P}", f"(iw-iw/zoom)*on/{N}", "ih/2-(ih/zoom/2)"
+        elif mo.get("pan", True):              # pan right -> left, slight rise
+            zx, xx, yy = f"({1 + z}){P}", f"(iw-iw/zoom)*(1-on/{N})", f"(ih-ih/zoom)*(0.6-0.2*on/{N})"
+        else:
+            zx, xx, yy = f"(1+{z}*on/{N}){P}", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
+        base = f"[0:v]zoompan=z='{zx}':x='{xx}':y='{yy}':d={N}:s={W}x{H}:fps={FPS},setsar=1"
+        inp = ["-i", str(src)]
+    else:
+        start = 0.5 if info["duration"] > D + 1.5 else 0
+        ar = info["width"] / max(1, info["height"])
+        if ar < 1.5:   # vertical / square clip: blurred fill behind it
+            base = (f"[0:v]fps={FPS},split=2[va][vb];[va]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
+                    f"gblur=sigma=30,eq=brightness=-0.12[vbg];[vb]scale=-2:{H}[vfg];[vbg][vfg]overlay=(W-w)/2:0,setsar=1")
+        else:
+            base = f"[0:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,fps={FPS}"
+        if punch:
+            base += (f",zoompan=z='1+0.16*pow(max(0,1-in/9),2)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+                     f":d=1:s={W}x{H}:fps={FPS}")
+        inp = ["-ss", str(start), "-stream_loop", "-1", "-i", str(src)]
+    chain = [base] + look_filters(style) + fx_in(tin, style) + fx_out(tout, D, style)
+    fc = [",".join(chain) + "[b0]"]
+    cur = "b0"
+    for i, (lst, x, y, off, is_leak) in enumerate(overlays, 1):
+        inp += ["-f", "concat", "-safe", "0", "-i", str(lst)]
+        sc = f",scale={W}:{H}" if is_leak else ""
+        fc.append(f"[{i}:v]format=rgba{sc},setpts=PTS-STARTPTS+({off:.4f})/TB[o{i}]")
+        fc.append(f"[{cur}][o{i}]overlay=x={x}:y={y}:eof_action=pass:format=auto[b{i}]")
+        cur = f"b{i}"
+    fc.append(f"[{cur}]format=yuv420p[v]")
+    return inp, ";".join(fc)
+
+
+# ---------- main ----------
 
 def main(a):
     need_tool("ffmpeg"); need_tool("ffprobe")
     job = Path(a.job).resolve()
+    work = job.parent.parent
     style = load_style(a.style)
     tl = read_json(job / "timeline.json")
     media = read_json(job / "media.json")["shots"]
     rdir = job / "render"
-    (rdir / "txt").mkdir(parents=True, exist_ok=True)
-    fonts = job / "fonts"
-    fonts.mkdir(exist_ok=True)
-    fsrc = ASSETS_DIR / "fonts" / style["text"]["font"]
-    if not fsrc.exists():
-        raise StepError("render", f"font missing: {fsrc}", retry=False)
-    if not (fonts / fsrc.name).exists():
-        shutil.copy(fsrc, fonts / fsrc.name)
+    rdir.mkdir(parents=True, exist_ok=True)
+    t_start = time.time()
 
-    # frame-exact shot list
+    captions = a.captions if a.captions != "style" else style.get("captions_default", "keywords")
+    gstyle = dict(style["gfx"])
+
+    # shots, frame-exact
     shots, k = [], 0
     for sc in tl["scenes"]:
         for j, sh in enumerate(sc["shots"]):
@@ -155,65 +348,127 @@ def main(a):
             if sid not in media:
                 raise StepError("render", f"no media for shot {sid}: run fetch_media.py first", retry=False)
             f0, f1 = round(sh["start"] * FPS), round(sh["end"] * FPS)
-            shots.append({"sid": sid, "frames": f1 - f0, "k": k,
-                          "text": sc["pop_text"] if (j == 0 and not a.no_text) else ""})
+            shots.append({"sid": sid, "frames": f1 - f0, "k": k, "t0": f0 / FPS, "t1": f1 / FPS, "scene_start": j == 0})
             k += 1
     total_frames = round(tl["duration"] * FPS)
-    have = sum(s["frames"] for s in shots)
-    if abs(have - total_frames) > 2:
-        raise StepError("render", f"shot frames {have} != voice frames {total_frames}: rebuild the timeline", retry=False)
+    if abs(sum(s["frames"] for s in shots) - total_frames) > 2:
+        raise StepError("render", "shot frames != voice frames: rebuild the timeline", retry=False)
+    if any(s["frames"] <= 0 for s in shots):
+        raise StepError("render", "a shot has no frames: rebuild the timeline", retry=False)
 
-    fade = style["transition"]["dur"] if style["transition"]["type"] == "fade" else 0
-    t0, done_now = time.time(), 0
-    seg_list = []
+    trans = pick_transitions(shots, style)
+
+    # text + cards + captions. Cards (title, chapters) own the screen: keyword text waits until they end.
+    cards = card_items(tl, style, a.title, a.intro == "on", a.chapters == "on")
+    items = []
+    if captions != "none":
+        scene_end = {round(sc["start"] + 0.25, 3): sc["end"] for sc in tl["scenes"]}
+        for it in keyword_items(tl, style, captions in ("kinetic", "full")):
+            end_scene = scene_end.get(round(it["start"], 3), it["start"] + it["dur"])
+            for c in cards:
+                if it["start"] < c["start"] + c["dur"] and it["start"] + it["dur"] > c["start"]:
+                    it["start"] = c["start"] + c["dur"] + 0.15
+            it["dur"] = min(it["dur"], end_scene - it["start"] - 0.1)
+            if it["dur"] >= 1.2:
+                items.append(it)
+    items += cards
+    if captions in ("kinetic", "full"):   # captions pause while a title / chapter card is on screen
+        busy = [(c["start"], c["start"] + c["dur"]) for c in cards]
+        words = [w for w in word_times(job, tl) if not any(s - 0.1 <= w[1] < e for s, e in busy)]
+        items += caption_items(words, style, captions)
+    rendered = []
+    for i, it in enumerate(items):
+        g2 = gstyle
+        if it["kind"] == "caption" and it.get("mode") == "full":
+            g2 = dict(gstyle)
+            g2["caption"] = {**gstyle.get("caption", {}), "hl_color": gstyle.get("caption", {}).get("color", "#FFFFFF"),
+                             "hl_box": None, "dim_future": False}
+        key = hashlib.md5(json.dumps([it, g2], sort_keys=True, default=str).encode()).hexdigest()[:10]
+        d = rdir / "gfx" / f"{i:04d}_{it['kind']}_{key}"
+        if (d / "list.ffconcat").exists() and (d / "pos.json").exists():   # drawn in an earlier run
+            r = read_json(d / "pos.json")
+        else:
+            r = gfx.render_item(it, g2, d)
+            write_json(d / "pos.json", r)
+        rendered.append(r)
+
+    # light leaks / burns (drawn once per job)
+    leak_lists = {}
+    for t in ("light_leak", "film_burn"):
+        if t in trans:
+            leak_lists[t] = fx.leak_frames(rdir / "fx" / t, t, seconds=0.9 if t == "light_leak" else 1.1,
+                                           palette=[tuple(c) for c in style.get("leak_palette", [])] or None)
+
+    # segments
+    seg_list, t0 = [], time.time()
+    done_now = 0
     for i, s in enumerate(shots):
-        seg = f"render/seg_{i:05d}.mp4"
-        seg_list.append(seg)
-        ok = job / (seg + ".ok")
-        if ok.exists() and (job / seg).exists() and ok.read_text().strip() == str(s["frames"]):
-            continue
-        if s["frames"] <= 0:
-            raise StepError("render", f"shot {s['sid']} has no frames", retry=False)
+        tin = trans[i - 1] if i > 0 else ("fade" if not a.title else "cut")
+        tout = trans[i] if i < len(shots) - 1 else "fade"
         src = (job / "media" / media[s["sid"]]["file"]).resolve()
         info = probe(src)
-        txt_rel = None
-        if s["text"]:
-            txt = s["text"].upper() if style["text"].get("uppercase") else s["text"]
-            txt_rel = f"render/txt/{s['sid']}.txt"
-            (job / txt_rel).write_text(txt, encoding="utf-8")
-        cmd = shot_cmd(str(src), info, s["frames"], s["k"], style, txt_rel, fade, seg)
-        run_in(job, cmd, "render_shot", timeout=1800)
-        got = probe(job / seg)
+        if info["is_image"] or not info["duration"]:
+            src = prep_image(src, job / "media" / f"{s['sid']}.prep.jpg")
+            info = probe(src)
+            info["is_image"] = True
+        overlays = []
+        for tname, half in (("in", tin), ("out", tout)):
+            if half in leak_lists:
+                L = 0.9 if half == "light_leak" else 1.1
+                off = -L / 2 if tname == "in" else s["frames"] / FPS - L / 2
+                overlays.append((leak_lists[half], 0, 0, off, True))
+        for r in rendered:
+            if r["start"] < s["t1"] and r["start"] + r["dur"] > s["t0"]:
+                overlays.append((r["list"], r["x"], r["y"], r["start"] - s["t0"], False))
+        inp, fcg = shot_graph(s, src, info, style, tin, tout, overlays)
+        seg = rdir / f"seg_{i:05d}.mp4"
+        seg_list.append(seg)
+        cmd = ["ffmpeg", "-y", "-v", "error", *inp, "-filter_complex", fcg, "-map", "[v]", "-frames:v", str(s["frames"]),
+               "-an", "-dn", "-sn", "-map_metadata", "-1", *ENC, str(seg)]
+        st = src.stat()
+        h = hashlib.md5(json.dumps([cmd, st.st_size, int(st.st_mtime)]).encode()).hexdigest()
+        ok = Path(str(seg) + ".ok")
+        if ok.exists() and seg.exists() and ok.read_text().strip() == h:
+            continue
+        run(cmd, "render_shot", timeout=1800)
+        got = probe(seg)
         if not got["has_video"] or abs(got["vduration"] - s["frames"] / FPS) > 0.1:
-            raise StepError("render_shot", f"{seg} is {got['vduration']:.2f}s, expected {s['frames'] / FPS:.2f}s")
-        ok.write_text(str(s["frames"]))
+            raise StepError("render_shot", f"{seg.name} is {got['vduration']:.2f}s, expected {s['frames'] / FPS:.2f}s")
+        ok.write_text(h)
         done_now += 1
         if done_now % 10 == 0 or i == len(shots) - 1:
             per = (time.time() - t0) / done_now
-            left = sum(1 for x in range(i + 1, len(shots)))
-            write_json(job / "state" / "render_progress.json",
-                       {"done": i + 1, "total": len(shots), "eta_min": round(per * left / 60, 1)})
+            left = len(shots) - i - 1
+            write_json(job / "state" / "render_progress.json", {"done": i + 1, "total": len(shots), "eta_min": round(per * left / 60, 1)})
             log(f"render {i + 1}/{len(shots)}  ~{per * left / 60:.0f} min left")
 
-    (rdir / "concat.txt").write_text("".join(f"file '{Path(s).name}'\n" for s in seg_list), encoding="utf-8")
-    run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(rdir / "concat.txt"),
-         "-c", "copy", str(rdir / "video_noaudio.mp4")], "render_join", timeout=3600)
+    (rdir / "concat.txt").write_text("".join(f"file '{p.name}'\n" for p in seg_list), encoding="utf-8")
+    run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(rdir / "concat.txt"), "-c", "copy",
+         str(rdir / "video_noaudio.mp4")], "render_join", timeout=3600)
 
+    # sound
     music = None
     if a.music and a.music != "none":
         music = Path(a.music) if Path(a.music).is_absolute() else job / a.music
         if not music.exists() or not probe(music)["has_audio"]:
             raise StepError("render_audio", f"music file not usable: {music}", retry=False)
-    audio = mix_audio(job, style, music)
+    sfx_wav, n_ev = None, 0
+    if a.sfx == "on":
+        lib = fx.sfx_library(work, a.sfx_source)
+        cuts = [(shots[i + 1]["t0"], t) for i, t in enumerate(trans)]
+        ev = sfx_events(cuts, items, style, style.get("sfx_base_db", 0))
+        n_ev = len(ev)
+        if ev:
+            sfx_wav = fx.build_sfx_track(ev, lib, tl["duration"], rdir / "sfx.wav", rdir / "sfx_tmp")
+    audio = mix_audio(job, style, music, sfx_wav, a.music_db)
 
     out = job / "out"
     out.mkdir(exist_ok=True)
     final = out / "video.mp4"
-    run(["ffmpeg", "-y", "-v", "error", "-i", str(rdir / "video_noaudio.mp4"), "-i", str(audio),
-         "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-movflags", "+faststart", "-shortest", str(final)],
-        "render_mux", timeout=3600)
+    run(["ffmpeg", "-y", "-v", "error", "-i", str(rdir / "video_noaudio.mp4"), "-i", str(audio), "-map", "0:v:0",
+         "-map", "1:a:0", "-c", "copy", "-movflags", "+faststart", "-shortest", str(final)], "render_mux", timeout=3600)
 
-    # ---- checks ----
+    # checks
     p = probe(final)
     voice = probe(job / "voice.mp3")["duration"]
     problems = []
@@ -223,39 +478,37 @@ def main(a):
         problems.append(f"size {p['width']}x{p['height']}")
     if abs(p["duration"] - voice) > 1.0:
         problems.append(f"length {p['duration']:.1f}s vs voice {voice:.1f}s")
-    black = []
     if not a.no_qc:
-        err = run_stderr(["ffmpeg", "-v", "info", "-i", str(final), "-an", "-vf",
-                          "scale=320:-2,blackdetect=d=2:pix_th=0.06", "-f", "null", "-"], timeout=7200)
+        import subprocess
+        err = subprocess.run(["ffmpeg", "-v", "info", "-i", str(final), "-an", "-vf",
+                              "scale=320:-2,blackdetect=d=2:pix_th=0.06", "-f", "null", "-"],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=7200).stderr or ""
         black = re.findall(r"black_start:([\d.]+) black_end:([\d.]+)", err)
         if black:
-            problems.append(f"black picture over 2 s at {', '.join(f'{float(s):.0f}s' for s, _ in black[:5])}")
+            problems.append(f"black picture over 2 s at {', '.join(f'{float(x):.0f}s' for x, _ in black[:5])}")
     if problems:
         raise StepError("render_qc", "; ".join(problems), retry=False)
+    counts = {}
+    for t in trans:
+        counts[t] = counts.get(t, 0) + 1
     return {"video": str(final), "duration": round(p["duration"], 2), "size_mb": round(final.stat().st_size / 1e6, 1),
-            "shots": len(shots), "render_min": round((time.time() - t0) / 60, 1)}
-
-
-def run_in(cwd, cmd, step, timeout):
-    import subprocess
-    log("run: " + " ".join(cmd)[:300])
-    p = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
-    if p.returncode != 0:
-        raise StepError(step, "ffmpeg failed: " + " | ".join((p.stderr or "").strip().splitlines()[-4:]))
-
-
-def run_stderr(cmd, timeout):
-    import subprocess
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace")
-    return p.stderr or ""
+            "shots": len(shots), "transitions": counts, "text_items": sum(1 for it in items if it["kind"] != "caption"),
+            "caption_pages": sum(1 for it in items if it["kind"] == "caption"), "sfx_events": n_ev,
+            "render_min": round((time.time() - t_start) / 60, 1)}
 
 
 def cli():
     ap = argparse.ArgumentParser()
     ap.add_argument("--job", required=True)
     ap.add_argument("--style", required=True)
-    ap.add_argument("--music", default="none", help="'none' or a file path (relative to the job)")
-    ap.add_argument("--no-text", action="store_true")
+    ap.add_argument("--music", default="none")
+    ap.add_argument("--music-db", type=float, default=None)
+    ap.add_argument("--sfx", default="on", choices=["on", "off"])
+    ap.add_argument("--sfx-source", default="builtin", choices=["builtin", "ai33"])
+    ap.add_argument("--captions", default="style", choices=["none", "keywords", "kinetic", "full", "style"])
+    ap.add_argument("--title", default="")
+    ap.add_argument("--intro", default="on", choices=["on", "off"])
+    ap.add_argument("--chapters", default="on", choices=["on", "off"])
     ap.add_argument("--no-qc", action="store_true")
     return main(ap.parse_args())
 

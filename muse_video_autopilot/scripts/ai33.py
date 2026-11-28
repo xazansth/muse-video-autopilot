@@ -5,6 +5,7 @@
   python3 ai33.py stt   --job <job dir>                 (voice.mp3 -> script.txt, for audio-only rows)
   python3 ai33.py image --job <job dir> --prompt "..." --out media/s012.png
   python3 ai33.py music --job <job dir> --prompt "..."  (-> music.mp3, instrumental)
+  python3 ai33.py sfx-library --work <WORK dir>          (AI33 sound effects, made once per account)
 
 Every create call stores its task_id in <job>/state/ before polling, so a run that restarts
 polls the same task again instead of paying for a new one. The raw task JSON is saved
@@ -227,9 +228,48 @@ def music(a):
     return {"music": str(out), "duration": round(p["duration"], 1)}
 
 
+def sfx_library(a):
+    """Make the AI33 versions of the sound-effect library once (WORK/sfx_ai33/<name>.mp3).
+    Existing valid files are kept; a failed sound is skipped (the built-in one is used instead)."""
+    from fx import AI33_PROMPTS, BUILTIN
+    out_dir = Path(a.work) / "sfx_ai33"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    made, kept, failed = [], [], {}
+    for name, prompt in AI33_PROMPTS.items():
+        dest = out_dir / f"{name}.mp3"
+        if dest.exists():
+            try:
+                if probe(dest)["has_audio"]:
+                    kept.append(name)
+                    continue
+            except StepError:
+                pass
+        secs = max(0.5, min(3.0, BUILTIN[name][0]))
+        try:
+            def create():
+                body = json.dumps({"text": prompt, "duration_seconds": secs, "prompt_influence": 0.5,
+                                   "model_id": "eleven_text_to_sound_v2"}).encode()
+                return api("/v1/task/sound-effect", "sfx", method="POST", data=body, headers={"Content-Type": "application/json"})
+            tid = submit_once(out_dir, f"sfx_{name}", create)
+            task = poll(tid, "sfx", max_minutes=10, every=5)
+            write_json(out_dir / "state" / f"sfx_{name}_task.json", task)
+            url = (task.get("metadata") or {}).get("audio_url") or task.get("output_uri")
+            if not url:
+                raise StepError("sfx", "no audio_url in result (see state/)")
+            download(url, dest, "sfx", max_mb=10)
+            if not probe(dest)["has_audio"]:
+                raise StepError("sfx", "not audio")
+            made.append(name)
+        except StepError as e:
+            dest.unlink(missing_ok=True)
+            failed[name] = e.msg
+    return {"made": made, "kept": kept, "failed": failed, "dir": str(out_dir)}
+
+
 def cli():
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
+    x = sp.add_parser("sfx-library"); x.add_argument("--work", required=True)
     x = sp.add_parser("preflight"); x.add_argument("--voice", required=True)
     x = sp.add_parser("tts"); x.add_argument("--job", required=True); x.add_argument("--voice", required=True)
     x.add_argument("--speed", type=float, default=1.0)
@@ -240,7 +280,8 @@ def cli():
     a = ap.parse_args()
     if a.cmd == "tts" and not 0.5 <= a.speed <= 1.5:
         raise StepError("tts", "speed must be 0.5-1.5", retry=False)
-    return {"preflight": preflight, "tts": tts, "stt": stt, "image": image, "music": music}[a.cmd](a)
+    return {"preflight": preflight, "tts": tts, "stt": stt, "image": image, "music": music,
+            "sfx-library": sfx_library}[a.cmd](a)
 
 
 if __name__ == "__main__":

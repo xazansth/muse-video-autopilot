@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import StepError, load_style, main_wrap, probe, read_json, write_json  # noqa: E402
 
 WPM = 150
+TEXT_TYPES = ("year", "date", "place", "name", "number", "keyword", "fact", "quote")
 BAD_PATTERNS = [
     (r"^\s{0,3}#{1,6}\s", "markdown heading"),
     (r"\*\*|__", "markdown bold"),
@@ -147,10 +148,19 @@ def timeline(a):
         if not isinstance(q, list) or not 1 <= len(q) <= 4 or not all(isinstance(x, str) and x.strip() for x in q):
             problems.append(f"scene {sid}: queries must be 1-4 non-empty strings")
         pt = s.get("pop_text")
-        if pt and (len(str(pt).split()) > 6 or len(str(pt)) > 42):
-            problems.append(f"scene {sid}: pop_text longer than 6 words / 42 chars")
+        limit = (24, 160) if s.get("text_type") == "quote" else (6, 42)
+        if pt and (len(str(pt).split()) > limit[0] or len(str(pt)) > limit[1]):
+            problems.append(f"scene {sid}: pop_text longer than {limit[0]} words / {limit[1]} chars")
         if s.get("visual") not in (None, "", "stock", "archive", "ai33_image", "muse_image", "muse_video"):
             problems.append(f"scene {sid}: unknown visual '{s.get('visual')}'")
+        if s.get("text_type") not in (None, "", *TEXT_TYPES):
+            problems.append(f"scene {sid}: text_type must be one of {', '.join(TEXT_TYPES)}")
+        if s.get("text_type") and not pt:
+            problems.append(f"scene {sid}: text_type set but pop_text empty")
+        if s.get("pop_sub") and len(str(s["pop_sub"])) > 48:
+            problems.append(f"scene {sid}: pop_sub longer than 48 chars")
+        if s.get("chapter") and len(str(s["chapter"])) > 40:
+            problems.append(f"scene {sid}: chapter title longer than 40 chars")
         plan_words += words(str(s.get("text", "")))
 
     # the scenes must be the script, in order (small wording slips allowed)
@@ -176,6 +186,8 @@ def timeline(a):
         n_shots += k
         out.append({"id": s.get("id", i + 1), "start": round(start, 3), "end": round(end, 3), "dur": round(d, 3),
                     "text": s["text"], "queries": s["queries"], "pop_text": s.get("pop_text") or "",
+                    "text_type": s.get("text_type") or ("keyword" if s.get("pop_text") else ""),
+                    "pop_sub": s.get("pop_sub") or "", "chapter": s.get("chapter") or "",
                     "visual": s.get("visual") or "", "shots": shots})
 
     short = [o["id"] for o in out if o["dur"] < 1.2]
