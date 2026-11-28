@@ -647,8 +647,8 @@ def k_list_item(item, g, fr):
     """a numbered entry: big outlined number, the name sliding out beside an accent bar"""
     acc = g.get("accent", "#FFD400")
     fn = _lf(g, "display", 330)
-    ft = _lf(g, "display", 128)
-    fs = _lf(g, "body", 46, "Medium")
+    ft = _lf(g, "display", 140)
+    fs = _lf(g, "body", 58, "Medium")
     num = f"{int(item.get('number') or 1):02d}"
     title = _style_text(g, item["text"])
     sub = item.get("sub", "")
@@ -695,13 +695,13 @@ def k_list_item(item, g, fr):
 def k_bullets(item, g, fr):
     """a panel of 2-4 points; each one ticks in when the narration reaches it (item['times'])"""
     acc = g.get("accent", "#FFD400")
-    fk = _lf(g, "display", 64)
-    fp = _lf(g, "body", 50)
+    fk = _lf(g, "display", 78)
+    fp = _lf(g, "body", 60)
     pts = [str(p) for p in item.get("points", [])][:4]
     times = item.get("times") or [0.5 + k * max(0.8, (item["dur"] - 1.5) / max(1, len(pts))) for k in range(len(pts))]
     head = _style_text(g, item.get("text", ""))
-    grad = _gradient(int(W * 0.62), H, "#000000", 0.82, 0.0)
-    wrapped = [wrap(p, fp, W * 0.42) for p in pts]
+    grad = _gradient(int(W * 0.66), H, "#000000", 0.85, 0.0)
+    wrapped = [wrap(p, fp, W * 0.48) for p in pts]
     n = max(1, round(item["dur"] * FPS))
     for i in range(n):
         t = i / FPS
@@ -740,9 +740,9 @@ def k_panel(item, g, fr):
     """text column beside a framed picture: kicker, title, one line of detail"""
     acc = g.get("accent", "#FFD400")
     side = item.get("side", "right")
-    fk = _lf(g, "body", 34, "Bold")
-    ft = _lf(g, "display", 84)
-    fb = _lf(g, "body", 40, "Medium")
+    fk = _lf(g, "body", 40, "Bold")
+    ft = _lf(g, "display", 104)
+    fb = _lf(g, "body", 48, "Medium")
     colw = int(W * 0.29)
     x0 = int(W * 0.675) if side == "right" else 90
     kick = _style_text(g, item.get("kicker", ""))

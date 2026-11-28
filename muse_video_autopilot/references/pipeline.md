@@ -36,7 +36,7 @@ The edit is planned **scene by scene like a documentary editor**: what the viewe
   | `split` | compares two things (then/now, Japan/America, with/without) | `left`, `right` labels; in picks.json `pick` fills the **left** half and `pick2` the **right** half |
   | `quote` | quotes a real, sourced person | `text` (≤160), `who` |
 
-  The layout holds for its first few seconds (stat 6 s, list 6.5, frame 8, split 7, quote 9, bullets 12); a longer scene then continues with normal shots.
+  The layout holds for its first few seconds (stat 4.5 s, list 4.5, frame 5.5, split 5.5, quote: reading time, bullets: until the last point has been said + 2.5 s); a longer scene then continues with normal shots. Cards read once and leave: a card that sits for 8 s feels slow (found live).
 - `pop_text` + `text_type`: a short on-screen word for a `full` scene (`year`, `date`, `place`, `name` + `pop_sub` role, `number`, `keyword`, `fact`, `quote`). At most 6 words / 42 characters.
 - `at`: the exact words in the scene's text where the text or card should land (the moment they are spoken). If left out, the pop_text or card words are looked for in the text; else the scene start.
 - `chapter`: a chapter title (≤40 chars) on the first scene of a new part; videos over 6 min, every 3-5 min. Not on scene 1.
@@ -81,6 +81,7 @@ When `footage_ranking` = `on`:
    Prefer VIDEO over PHOTO when both fit equally. Avoid picking near-identical images for neighbouring shots.
 3. **Round 2 for shots with no good pick** (pick `null` or score below 6). Don't leave them to the fetcher: its automatic search picks blind (live, 5 of 66 blind picks in a 20-minute video showed the wrong thing: a zombie hand, an oden pot, a soap bubble). Write `requery.json` = `{"<shot>": ["<new query>", …]}` with 2-4 **new, more visual** queries per shot: describe what can be filmed (e.g. "hands holding heat pack snow", not "kairo history"), and widen to a related subject when the exact one has no footage. Run `fetch_media.py … --mode candidates --requery requery.json --per-shot <n>`, look at every `candidates/retry_NN.jpg` (new candidates are numbered after the old ones), and update those shots in picks.json. One round 2 only.
 4. `fetch_media.py … --mode fetch` downloads the picks (backups if a pick fails) and checks every file. Shots still without a pick are searched automatically and listed in `auto_filled`; the review checks each of them.
+5. **Variety check:** look at every `candidates/picked_NN.jpg` (all chosen pictures in story order). If two shots more than a scene apart show **the same people, room, place or shoot** (stock sites sell many clips of one shoot under different ids; found live: the same family at the same table at 0:21 and 2:54), keep the better-fitting one, set the other to its backup (or round 2), delete that shot's `media/<shot>.*` and run fetch again. Only near-identical repeats are caught automatically (`same_shoot_skips`).
 When `footage_ranking` = `off`, run only `--mode auto`.
 
 **Other outcomes:**

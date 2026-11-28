@@ -444,6 +444,80 @@ def mode_candidates(a):
             "picks_file": str(job / "picks.json"), "round": 2 if requery is not None else 1}
 
 
+# ---------- same shoot = same footage to a viewer ----------
+# Found live (V0004): two different Pexels clips of the same family at the same table, 2.5 min
+# apart. Different ids, so the id check let them through. A clip now also counts as used when its
+# thumbnail looks nearly the same as a used one, or it has the same author and a similar title.
+
+def dhash(path):
+    try:
+        from PIL import Image
+        im = Image.open(path).convert("L").resize((9, 8))
+        px = list(im.getdata())
+        return sum(1 << i for i in range(64) if px[(i // 8) * 9 + i % 8] > px[(i // 8) * 9 + i % 8 + 1])
+    except Exception:
+        return None
+
+
+def _title_words(c):
+    return {w for w in re.findall(r"[a-z]{4,}", str(c.get("title", "")).lower())}
+
+
+def same_shoot(c, thumb, seen):
+    """seen: [(hash, author, words)] of clips already in the video"""
+    h = dhash(thumb) if thumb and Path(thumb).exists() else None
+    a, tw = (c.get("author") or "").strip().lower(), _title_words(c)
+    for h2, a2, tw2 in seen:
+        if h is not None and h2 is not None and bin(h ^ h2).count("1") <= 6:   # near-identical only
+            return True, h
+        if a and a == a2 and tw and tw2 and len(tw & tw2) / len(tw | tw2) >= 0.5:
+            return True, h
+    return False, h
+
+
+def variety_sheets(job, shots, manifest):
+    """every chosen picture in story order, 24 per sheet, so Muse can spot two shots from the same
+    shoot (same people, room or place) that the automatic checks can't tell apart"""
+    from PIL import Image, ImageDraw, ImageFont
+    f_ = ImageFont.truetype(str(ASSETS_DIR / "fonts" / "Inter.ttf"), 20)
+    media_dir, out_dir = job / "media", job / "candidates"
+    out_dir.mkdir(exist_ok=True)
+    tiles = []
+    for sh in shots:
+        v = manifest["shots"].get(sh["sid"])
+        if not v:
+            continue
+        src = media_dir / v["file"]
+        tp = out_dir / "thumbs" / f"picked_{sh['sid']}.jpg"
+        tp.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            seek = ["-ss", "0.8"] if src.name.endswith(".mp4") else []   # (-ss on a still gives no frame)
+            tp.unlink(missing_ok=True)   # fresh: the media may have changed since the last sheet
+            run(["ffmpeg", "-y", "-v", "error", *seek, "-i", str(src), "-frames:v", "1", "-vf", "scale=320:-2", str(tp)],
+                "fetch", timeout=120)
+            tiles.append((sh["sid"], tp))
+        except StepError:
+            pass
+    sheets = []
+    for si in range(0, len(tiles), 24):
+        chunk = tiles[si:si + 24]
+        img = Image.new("RGB", (6 * 326 + 6, ((len(chunk) + 5) // 6) * 214 + 6), (24, 24, 28))
+        d = ImageDraw.Draw(img)
+        for i, (sid, tp) in enumerate(chunk):
+            x, y = 6 + (i % 6) * 326, 6 + (i // 6) * 214
+            try:
+                th = Image.open(tp).convert("RGB")
+                th.thumbnail((320, 180))
+                img.paste(th, (x, y))
+            except Exception:
+                pass
+            d.text((x + 4, y + 184), sid, font=f_, fill=(255, 210, 0))
+        p = out_dir / f"picked_{si // 24 + 1:02d}.jpg"
+        img.save(p, quality=85)
+        sheets.append(str(p))
+    return sheets
+
+
 # ---------- mode: own (the user's own / licensed clips) ----------
 
 def mode_own(a):
@@ -538,7 +612,9 @@ def mode_fetch(a):
             raise StepError("fetch", f"picks.json names candidates that don't exist: {bad[:8]}", retry=False)
 
     ai_used = sum(1 for v in manifest["shots"].values() if v.get("source") == "ai33_image")
-    needs_muse, failed, reused, from_picks, auto_filled = [], [], 0, 0, []
+    seen_shoots = []   # (thumb hash, author, title words) of every clip placed so far
+    thumbs_dir = job / "candidates" / "thumbs"
+    needs_muse, failed, reused, from_picks, auto_filled, shoot_skips = [], [], 0, 0, [], []
     for sh in shots:
         sid, sc, mode = sh["sid"], sh["scene"], sh["mode"]
         have = existing(media_dir, sid)
@@ -570,10 +646,16 @@ def mode_fetch(a):
                     if c:
                         log(f"{sid}: {c['id']} is already used in this video - next choice")
                     continue
+                dup, h = same_shoot(c, thumbs_dir / f"{sid}_{c['cid']}.jpg", seen_shoots)
+                if dup:
+                    log(f"{sid}: {c['id']} looks like a clip already used (same shoot) - next choice")
+                    shoot_skips.append(sid)
+                    continue
                 got = get_asset(c, media_dir / sid, sh["dur"])
                 if got:
                     picked = (c, got)
                     from_picks += n_ == 0
+                    seen_shoots.append((h, (c.get("author") or "").strip().lower(), _title_words(c)))
                     break
         allowed = [x.strip() for x in (a.sources or "").split(",")]
         if not picked and picks and "ai33_image" in allowed and ai_used < a.ai_images_max:
@@ -662,11 +744,12 @@ def mode_fetch(a):
         write_json(job / "fetch_failed.json", failed)
         raise StepError("fetch", f"{len(failed)}/{total} shots found nothing: rewrite their queries in plan.json "
                                  f"(see fetch_failed.json), rebuild the timeline and run again", retry=True)
+    picked_sheets = variety_sheets(job, shots, manifest)
     kinds = {"video": 0, "image": 0}
     for v in manifest["shots"].values():
         kinds["video" if str(v.get("file", "")).endswith(".mp4") else "image"] += 1
     return {"shots": total, "from_picks": from_picks, "videos": kinds["video"], "images": kinds["image"],
-            "reused_assets": reused, "ai_images": ai_used, "auto_filled": auto_filled, "repeated_clips": dupes,
+            "reused_assets": reused, "ai_images": ai_used, "auto_filled": auto_filled, "repeated_clips": dupes, "same_shoot_skips": shoot_skips, "picked_sheets": picked_sheets,
             "credits": str(job / "CREDITS.md")}
 
 

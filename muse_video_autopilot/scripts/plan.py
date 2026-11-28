@@ -25,7 +25,7 @@ from common import StepError, load_style, main_wrap, probe, read_json, write_jso
 WPM = 150
 TEXT_TYPES = ("year", "date", "place", "name", "number", "keyword", "fact", "quote")
 # scene layouts (v3 "story engine"): how the scene is shown, not just what footage plays
-LAYOUTS = {"full": None, "frame": 8.0, "split": 7.0, "stat": 6.0, "list": 6.5, "bullets": 12.0, "quote": 9.0}
+LAYOUTS = {"full": None, "frame": 5.5, "split": 5.5, "stat": 4.5, "list": 4.5, "bullets": 12.0, "quote": 7.0}
 CARD_KEYS = {"stat": ("value", "label"), "list": ("n", "title"), "bullets": ("points",), "quote": ("text",),
              "frame": (), "split": (), "full": ()}
 MAX_PLAIN_S = 28.0   # longest stretch with no text, card or layout (found live: 34 text items in 16 min felt empty)
@@ -251,13 +251,23 @@ def timeline(a):
         pop_t = at(pts, w - n + anchor_offset(s["text"], s))
         # a layout scene opens with one held shot (the card needs time to read); the rest is cut normally
         hold = LAYOUTS[lay]
+        if lay == "bullets":   # until the last point has been said and read, no longer
+            sw = words(s["text"])
+            idx = [phrase_index(sw, str(ph)) for ph in ((s.get("card") or {}).get("at") or [])]
+            idx = [i for i in idx if i is not None]
+            last = at(pts, w - n + max(idx)) - start if idx else 0.0
+            hold = min(12.0, max(5.0, last + 2.5)) if idx else 8.0
+        if lay == "quote":     # reading time: about 3 words a second, plus the attribution
+            hold = min(9.0, max(4.0, len(str((s.get("card") or {}).get("text", "")).split()) / 3 + 2.0))
+        if hold and s.get("chapter"):   # a chapter card plays first: the layout's card comes after it
+            hold += float(style.get("chapter_dur", 3.0)) + 0.2
 
         def split(a, b):
             k = max(1, math.ceil((b - a) / pace["max_shot_s"])) if b > a else 1
             return [a + (b - a) * j / k for j in range(k)]
         if not hold:
             cuts = split(start, end)
-        elif d > hold + pace.get("min_shot_s", 3):
+        elif d > hold + 2.0:   # the rest of the scene continues as normal footage
             cuts = [start] + split(start + hold, end)
         else:
             cuts = [start]           # the whole scene is the layout shot

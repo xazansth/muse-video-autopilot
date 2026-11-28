@@ -147,7 +147,9 @@ def layout_items(tl):
         sh = sc["shots"][0]
         c = sc.get("card") or {}
         start = sh["start"] + 0.15
-        dur = max(1.0, sh["end"] - start - 0.1)
+        # a card reads once and leaves (found live: list cards held 7-9 s); panels belong to their picture
+        cap = {"stat": 4.5, "list": 4.5}.get(lay, 99)
+        dur = max(1.0, min(sh["end"] - start - 0.1, cap))
         base = {"start": start, "dur": dur, "scene": sc["id"]}
         if lay == "stat":
             items.append({**base, "kind": "stat", "text": str(c["value"]), "sub": c.get("label", "")})
@@ -505,9 +507,13 @@ def main(a):
     for li in lay_items:
         for c in cards:
             if li["start"] < c["start"] + c["dur"] and li["start"] + li["dur"] > c["start"]:
-                shift = c["start"] + c["dur"] + 0.1 - li["start"]
-                li["start"] += shift
-                li["dur"] -= shift
+                shot_end = li["start"] + li["dur"] if li["kind"] in ("panel", "split_labels") else None
+                sc = next(x for x in tl["scenes"] if x["id"] == li["scene"])
+                end = sc["shots"][0]["end"] - 0.1
+                li["start"] = c["start"] + c["dur"] + 0.1
+                # keep the card's full time when the shot allows (found in testing: it was shortened to nothing)
+                cap = {"stat": 4.5, "list_item": 4.5}.get(li["kind"], 99)
+                li["dur"] = min(cap, end - li["start"]) if shot_end is None else end - li["start"]
     items += [li for li in lay_items if li["dur"] >= 1.5]
     items += cards
     if captions in ("kinetic", "full"):   # captions pause while a full-screen card is on screen
