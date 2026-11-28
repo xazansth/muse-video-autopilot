@@ -60,7 +60,7 @@ The renderer adds, by itself:
 - **Audio:** the music, ducked under the voice, and the whole mix normalised to -14 LUFS.
 
 ## Visual review (after render, before upload)
-1. Contact sheet: `ffmpeg -i out/video.mp4 -vf "fps=1/<N>,scale=480:-2,tile=4x4" -frames:v 1 review.jpg`, where N = duration/16. Make one sheet per 20 minutes for long videos.
+1. `review_sheet.py --job <dir>`: labelled contact sheets in `review/sheet_NN.jpg` (each tile = time + shot id; 16 frames per sheet, about one frame every 28 s on long videos). Look at every sheet.
 2. Flag only **clear** problems: the wrong subject, a burned-in watermark or logo, dominant foreign text, gore or nudity, a black or blank frame, or on-screen text that is cut off or overlaps other text.
 3. For a bad shot: delete `media/<shot>.*` (not the `.prep.jpg` of other shots), and in picks.json choose another candidate (or change the scene's queries and set its pick to null). Run fetch `--mode fetch`, then render again. Only changed shots re-render. One review round, then move on. Log what changed.
 

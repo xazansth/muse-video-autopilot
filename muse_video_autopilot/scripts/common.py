@@ -183,7 +183,7 @@ def http(url, step, method="GET", headers=None, data=None, auth=None, timeout=60
     raise StepError(step, f"gave up after {tries} tries: {last}")
 
 
-def download(url, dest, step, max_mb=400, timeout=300, tries=6):
+def download(url, dest, step, max_mb=400, timeout=120, tries=10):
     """Stream a public URL to dest (no credentials). Size-capped, atomic.
     Verifies the byte count against Content-Length and resumes a cut-off transfer with
     a Range request (found live: a CDN dropped a voice file 2% short with no error)."""
@@ -238,8 +238,10 @@ def download(url, dest, step, max_mb=400, timeout=300, tries=6):
                 tmp.unlink(missing_ok=True)
                 raise StepError(step, f"certificate error downloading {url[:80]}: {e}", retry=False)
             log(f"download incomplete ({e}) - resume {attempt}/{tries}")
+            if attempt >= 4 and tmp.exists() and expected and tmp.stat().st_size == have:
+                tmp.unlink(missing_ok=True)   # stuck at the same byte twice (seen live on AI33's CDN): start clean
             time.sleep(delay)
-            delay = min(delay * 2, 60)
+            delay = min(delay * 2, 90)
     tmp.unlink(missing_ok=True)
     raise StepError(step, f"could not download {url[:120]} completely")
 
