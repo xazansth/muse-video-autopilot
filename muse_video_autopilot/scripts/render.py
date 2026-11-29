@@ -226,7 +226,8 @@ def place_text(items, shots, media, job, style, captions_on, cache):
         for name in allowed:
             x0, y0, x1, y1 = SPOTS[name]
             box = (int(x0 * 192), int(y0 * 108), int(x1 * 192), int(y1 * 108))
-            score = ImageStat.Stat(busy.crop(box)).mean[0] + 0.15 * ImageStat.Stat(g.crop(box)).stddev[0]
+            st_ = ImageStat.Stat(g.crop(box))
+            score = ImageStat.Stat(busy.crop(box)).mean[0] + 0.15 * st_.stddev[0] + 0.35 * max(0.0, st_.mean[0] - 150)
             score *= (1.18 if name == prev else 1.0) * (1 + 0.1 * recent[-4:].count(name)) * (0.95 if name == default else 1.0)
             if best_s is None or score < best_s:
                 best, best_s = name, score
@@ -333,18 +334,34 @@ def word_times(job, tl):
 def caption_items(words, style, mode):
     cp = dict(style["gfx"].get("caption", {}))
     maxw = cp.get("max_words", 6)
-    pages, cur = [], []
-    for k, (w, t0, t1) in enumerate(words):
-        gap = t0 - cur[-1][2] if cur else 0
-        if cur and (len(cur) >= maxw or gap > 0.6):
-            pages.append(cur)
+    # sentences first (a page never runs from the end of one sentence into the next: found in V0009,
+    # "problems. He would not discuss the"), then each sentence cut into even pages of <= maxw words,
+    # breaking after a comma when one is near, and at pauses
+    sents, cur = [], []
+    for w, t0, t1 in words:
+        if cur and t0 - cur[-1][2] > 0.6:
+            sents.append(cur)
             cur = []
         cur.append((w, t0, t1))
-        if re.search(r"[.!?]$", w) and len(cur) >= 2:
-            pages.append(cur)
+        if re.search(r"[.!?][\"'”’)]*$", w):
+            sents.append(cur)
             cur = []
     if cur:
-        pages.append(cur)
+        sents.append(cur)
+    pages = []
+    for sn in sents:
+        n = -(-len(sn) // maxw)
+        size = -(-len(sn) // n)
+        i = 0
+        while i < len(sn):
+            j = min(len(sn), i + size)
+            if j < len(sn):   # prefer to end the page right after a comma within one word of the even split
+                for k in (j, j - 1, j + 1):
+                    if i < k < len(sn) and k - i <= maxw and re.search(r"[,;:][\"'”’)]*$", sn[k - 1][0]):
+                        j = k
+                        break
+            pages.append(sn[i:j])
+            i = j
     items = []
     for i, pg in enumerate(pages):
         start = max(0.0, pg[0][1] - 0.06)
@@ -680,7 +697,11 @@ def shot_graph(s, src, info, style, tin, tout, overlays, srcs=None):
                      f"[tA]crop={W}:{int(H * 0.3)}:0:{int(H * 0.35)}[tAm];[tBb]crop={W}:{int(H * 0.52)}:0:{int(H * 0.24)}[tBm];"
                      f"[tCb][tBm]overlay=0:{int(H * 0.24)}[tCB];[tCB][tAm]overlay=0:{int(H * 0.35)},eq=saturation=1.28:contrast=1.05")
         base += "".join("," + f for f in treatment_filters(s.get("treatment")))
-    chain = [base] + look_filters(style) + fx_in(tin, style) + fx_out(tout, D, style)
+    lift = []
+    if s.get("luma") is not None and s["luma"] < 48:   # a dark clip: lift the shadows so it reads (V0009: 17% of
+        g_ = 1.45 if s["luma"] < 32 else 1.25          # the video under 40/255), never past what the clip holds
+        lift = [f"eq=gamma={g_}:brightness=0.02:contrast=1.04"]
+    chain = [base] + lift + look_filters(style) + fx_in(tin, style) + fx_out(tout, D, style)
     fc = [",".join(chain) + "[b0]"]
     cur = "b0"
     for i, (lst, x, y, off, is_leak) in enumerate(overlays, 1):
@@ -738,6 +759,7 @@ def main(a):
         entry = media.get(s["sid"], {})
         is_img = str(entry.get("file", "")).lower().endswith((".jpg", ".jpeg", ".png", ".webp"))
         s["treatment"] = pick_treatment(sc, sh, entry, is_img, style, seed * 131 + s["k"], prev_t)
+        s["luma"] = entry.get("luma")
         prev_t = s["treatment"]
     trans = pick_transitions(shots, style, seed)
     for i, s in enumerate(shots):   # strong transitions into / out of a held card distract: soften them

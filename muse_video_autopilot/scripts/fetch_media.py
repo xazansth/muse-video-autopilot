@@ -334,6 +334,7 @@ def get_asset(c, dest_base, dur):
         lum = brightness(p, info)
         if lum is not None and lum < 16:   # (found live: a fully black clip and a black night-train clip)
             raise StepError("fetch", f"too dark to read (brightness {lum:.0f}/255)")
+        c["_luma"] = round(lum) if lum is not None else None
         return p
     except StepError as e:
         log(f"  rejected {c['id']}: {e.msg}")
@@ -373,6 +374,35 @@ def existing(media_dir, shot_id):
 
 
 # ---------- shared setup ----------
+
+# ---------- clips used by other videos (the channel's ledger) ----------
+# Found in V0009: the same Broadway street-sign clip and the same New York street clip as V0006, two
+# videos on related topics searching similar words. Across a channel that reads as reused footage. Every
+# finished fetch records its clip ids in <work>/used_clips.json; other videos skip them for LEDGER_DAYS.
+LEDGER_DAYS = 120
+
+
+def ledger_path(job):
+    return Path(job).resolve().parent.parent / "used_clips.json"
+
+
+def ledger_ids(job):
+    """clip ids other videos used in the last LEDGER_DAYS days"""
+    led = read_json(ledger_path(job), default={})
+    now, me = time.time(), Path(job).resolve().name
+    return {cid for cid, v in led.items() if v.get("job") != me and now - float(v.get("t", 0)) < LEDGER_DAYS * 86400}
+
+
+def ledger_record(job, manifest):
+    led = read_json(ledger_path(job), default={})
+    me, now = Path(job).resolve().name, time.time()
+    for v in manifest["shots"].values():
+        cid = v.get("id")
+        if cid and not str(cid).startswith(("ai33-", "own", "test-")) and not v.get("filled_from"):
+            led[cid] = {"job": me, "t": now}
+    cut = now - 400 * 86400   # keep the file small
+    write_json(ledger_path(job), {k: v for k, v in led.items() if float(v.get("t", 0)) > cut})
+
 
 def setup(a):
     job = Path(a.job)
@@ -484,7 +514,7 @@ def mode_candidates(a):
     (cdir / "thumbs").mkdir(parents=True, exist_ok=True)
     requery = read_json(job / a.requery) if a.requery else None
     table = read_json(job / "candidates.json", default={}) if requery is not None else {}
-    used, rows, recent = set(), [], []
+    used, rows, recent = ledger_ids(job), [], []   # never offer what another video already used
     for sh in shots:
         if sh["mode"] in ("muse_image", "muse_video", "ai33_image") or sh["layout"] in GRAPHIC_LAYOUTS:
             continue
@@ -678,6 +708,7 @@ def mode_fetch(a):
     # a shot being fetched again (its file was deleted) no longer holds its old clip
     # (found live: the stale entry made fetch refuse that clip for its own shot)
     used = {v["id"] for k, v in manifest["shots"].items() if v.get("id") and existing(media_dir, k)}
+    used |= ledger_ids(job)   # clips other videos of this channel used (a pick of one falls back to its backup)
     picks, table = {}, {}
     own = {o["oid"]: o for o in read_json(job / "own.json", default=[])}
     if a.mode == "fetch" and (job / (a.picks or "picks.json")).exists():
@@ -790,7 +821,7 @@ def mode_fetch(a):
         manifest["shots"][sid] = {"file": got.name, "source": c["id"].split("-")[0], "id": c["id"], "page": c.get("page", ""),
                                   "author": c.get("author", ""), "license": c.get("license", ""),
                                   "score": p.get("score") if p.get("pick") == c.get("cid") else None,
-                                  "auto": sid in auto_filled}
+                                  "auto": sid in auto_filled, "luma": c.get("_luma")}
         write_json(job / "media.json", manifest)
         log(f"{sid}: {c['id']}")
 
@@ -809,6 +840,7 @@ def mode_fetch(a):
         failed = [f for f in failed if f["shot"] not in manifest["shots"]]
 
     write_json(job / "media.json", manifest)
+    ledger_record(job, manifest)
     ids = [v.get("id") for k, v in manifest["shots"].items() if v.get("id") and not v.get("filled_from")]
     dupes = sorted({i for i in ids if ids.count(i) > 1})
     if dupes:
