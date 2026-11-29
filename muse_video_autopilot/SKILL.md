@@ -65,7 +65,7 @@ Reference files: read them when you reach their step.
 2. **Lock:** if `Settings.run_lock` is set and less than 20 hours old, log `run skipped: previous run still working` and stop. Otherwise write `run_lock` = `<run id> <ISO time>`.
 3. **Auto-update** (when `auto_update` = `on`): `update.py check --channel <Settings.update_channel>` (blank → `stable`). If `update` is true, run `update.py apply --channel <same>`. On `ok` → log `updated <from>→<to>` and re-read this SKILL.md before continuing (it may have changed). On failure, it has already rolled back: log the error and continue on the current version. Write `Settings.skill_version` = the installed sha.
 4. **Migrate the sheet** to `references/sheet_schema.json` by its `migrate` rule. If anything was added, log it.
-5. Read all four tabs and map columns by header name. Validate Settings: `voice_id` prefix (a bare 20-character ElevenLabs ID is fine: `ai33.py` adds `elevenlabs_` and preflight returns the full ID - write that back to the cell), `default_style` exists, numbers are numbers. Bad values fall back to the defaults in sheet_schema.json, and each one is logged.
+5. Read all four tabs and map columns by header name. Validate Settings: `voice_id` prefix (a bare 20-character ElevenLabs ID is fine: `ai33.py` adds `elevenlabs_` and preflight returns the full ID; write it back only to the cell it came from: a row's `Voice ID` stays in that row and never replaces `Settings.voice_id`), `default_style` exists, numbers are numbers. Bad values fall back to the defaults in sheet_schema.json, and each one is logged.
 6. `selftest.py`: if it fails, log the reason, write it to the Dashboard ("stopped: …"), clear the lock, and stop.
 7. If `sfx_source` = `ai33` and `$WORK/sfx_ai33/` has fewer than 12 sounds, run `ai33.py sfx-library` once.
 8. **Dashboard:** fill the `Dashboard` tab (format in sheet_schema.json): run status, queue, counts, what needs the user, recent problems, version, credits.
@@ -104,6 +104,7 @@ Resolve per row (row value → Settings default): style (one style, `documentary
 ## Hard rules
 - No questions during Run. When unsure, choose the safer option and log why.
 - Keys live only in the Secure Vault: never in the sheet, a file, a log or a message.
+- **Settings writes go by key, never by position:** find the row whose `Key` cell equals the setting (run_lock, last_run, render_speed, skill_version...), write column B of that row, then read it back. Only `run_lock`, `last_run`, `render_speed`, `skill_version` and `schema_version` are the skill's to write; every other setting is the user's.
 - Facts in written scripts come only from sources in `sources.md`.
 - Footage only from the sources in `fetch_media.py` or AI-generated as the row asks. Never download from YouTube or sites whose terms forbid it. Every video ships with `CREDITS.md`.
 - Never delete anything in Drive. Never touch rows that are `DONE`, `FAILED` or `SKIP`.
