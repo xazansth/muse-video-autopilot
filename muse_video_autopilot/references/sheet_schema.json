@@ -34,7 +34,7 @@
       "rows": [
         ["voice_id", "", "AI33 voice ID with its provider prefix, e.g. elevenlabs_... (required)"],
         ["voice_speed", "1.0", "0.5-1.5"],
-        ["default_style", "history_documentary", "used when a row's Style is blank"],
+        ["default_style", "documentary", "the one style; each video gets its own look (recipe.json). Old names still work"],
         ["default_minutes", "10", "target length for scripts Muse writes"],
         ["default_visuals", "mixed", "mixed | stock | archive | ai33_image | muse_image | muse_video"],
         ["default_music", "none", "none | ai33 | drive_folder | muse"],

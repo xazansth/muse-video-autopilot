@@ -74,6 +74,14 @@ def styles():
             bad = [t for t, _ in s["transitions"][pool] if t not in KNOWN_TRANSITIONS]
             if bad:
                 raise StepError("styles", f"{p.name}: unknown transitions {bad}")
+        var = s.get("variety", {})   # every recipe a video can draw must be renderable
+        for f in var.get("fonts", []):
+            if not (ASSETS_DIR / "fonts" / f["display"]).exists():
+                raise StepError("styles", f"{p.name}: variety font {f['display']} missing")
+        for tr in var.get("transitions", []):
+            bad = [t for pool in ("scene", "shot") for t, _ in tr[pool] if t not in KNOWN_TRANSITIONS]
+            if bad:
+                raise StepError("styles", f"{p.name}: variety transitions {tr['name']} has unknown {bad}")
         names.append(s["name"])
     if not names:
         raise StepError("styles", "no styles")
@@ -91,7 +99,7 @@ def test_render():
              str(job / "media" / "s0001_0.jpg")], "selftest")
         run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=30", "-t", "8",
              "-c:v", "libx264", str(job / "media" / "s0002_0.src.mp4")], "selftest")
-        tl = {"duration": 12.0, "timing_source": "test", "style": "explainer_facts", "scenes": [
+        tl = {"duration": 12.0, "timing_source": "test", "style": "documentary", "scenes": [
             {"id": 1, "start": 0, "end": 6, "dur": 6, "text": "one two three four five six", "queries": ["x"], "pop_text": "1,000 tests",
              "text_type": "number", "pop_sub": "", "chapter": "", "visual": "", "shots": [{"start": 0, "end": 6, "dur": 6}]},
             {"id": 2, "start": 6, "end": 12, "dur": 6, "text": "seven eight nine ten eleven twelve", "queries": ["x"],
@@ -103,7 +111,7 @@ def test_render():
                                                               "s0002_0": {"file": "s0002_0.src.mp4"},
                                                               "s0002_0b": {"file": "s0001_0.jpg"}}}))
         t0 = time.time()
-        out = run([sys.executable, str(here / "render.py"), "--job", str(job), "--style", "explainer_facts",
+        out = run([sys.executable, str(here / "render.py"), "--job", str(job), "--style", "documentary",
                    "--captions", "kinetic", "--title", "Self test", "--sfx", "on"], "selftest", timeout=1800)
         took = time.time() - t0
         res = json.loads(out.strip().splitlines()[-1])

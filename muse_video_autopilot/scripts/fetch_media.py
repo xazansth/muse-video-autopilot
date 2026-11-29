@@ -296,7 +296,7 @@ def existing(media_dir, shot_id):
 
 def setup(a):
     job = Path(a.job)
-    style = load_style(a.style)
+    style = load_style(a.style, a.job)
     tl = read_json(job / "timeline.json")
     order = list(style["sources"])
     if getattr(a, "sources", None):

@@ -18,16 +18,14 @@ Add a row with a **title**, or a title plus your **script** or your **voice-over
 
 There are no questions during a run. Every step is checked, failures go into the row with the exact reason and are retried on the next run, and the other rows carry on. The skill **updates itself** from this repo: each run installs the newest version, tests it, and rolls back if the test fails.
 
-## Styles
-| Style | Look |
-|---|---|
-| `history_documentary` | Warm sepia, slow push-ins on archive photos and maps, light leaks and film burns, serif titles, typed date stamps, gold lower thirds |
-| `true_crime_mystery` | Letterboxed, dark and cold, glitch and flash cuts, typewriter case labels, red evidence stamps, word-by-word captions |
-| `explainer_facts` | Bright and fast, video-first, whip pans and zoom punches, big counters and keywords, punchy uppercase captions |
-| `business_biography` | Clean and confident, whip and fade cuts, navy lower thirds, counting money figures, timeline date stamps |
-| `world_documentary` | Modern cinematic documentary about places and cultures: real video first, cool cinematic grade, flares and whips, bold condensed titles, place stamps, counting stats |
+## One style, a new look every video
+There is one style, `documentary`. Every video gets its own **recipe**, picked at random and kept for that video (`recipe.json` in its job folder):
+- a colour palette (8), a font pairing (6), a colour grade (7), a transition mix (5), a texture (3), text animations (4), text placement (3) and a music mood (5): over 300,000 combinations
+- a **treatment for every shot**, chosen by what the shot is: plain or drifting video, Ken Burns on photos, a photo print on a **light table**, an **archive print**, **newsreel** film for archive footage, **tilt-shift** for aerials
 
-Each style is one JSON file in `muse_video_autopilot/styles/` (grade, motion, transition mix, text system, captions, sound map). Copy one and change it to make a new style. Push it here and every install picks it up on its next run.
+Muse also picks a **layout per scene** from what the narration says (stat, numbered list, bullets, framed picture, split screen, quote), so even two videos with the same recipe cut differently. Muse can set any scene's treatment in its plan, and any recipe entry can be changed in `recipe.json` before the render. The old style names (`history_documentary`, `true_crime_mystery`…) still work: they mean `documentary`, leaning to the matching look.
+
+Shot treatments are our own ffmpeg work. Some of the ideas (light table, newsreel, tilt-shift, archive print) were inspired by the film styles in [Lemo-Opuscar](https://github.com/lemomo-ai/lemo-opuscar) by Lemomo (LemoLab); none of its code or docs is copied.
 
 ## Setup (about 10 minutes, once per person)
 1. **Muse → Settings → Connectors:** connect **Google Drive** and **Google Sheets**.

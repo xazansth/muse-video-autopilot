@@ -120,8 +120,8 @@ def keyword_items(tl, style, captions_on):
     kmap = style.get("kind_map", {})
     pos_shift = captions_on
     for sc in tl["scenes"]:
-        if not sc.get("pop_text"):
-            continue
+        if not sc.get("pop_text") or sc.get("layout") in ("quote", "stat", "list"):
+            continue   # (a quote, stat or list card already says the scene's point: no second text)
         lay_end = sc["shots"][0]["end"] if sc.get("layout", "full") != "full" else sc["start"]
         start = max(sc.get("pop_t", sc["start"] + 0.25), lay_end + 0.15)
         if start > sc["end"] - 1.2:
@@ -386,8 +386,45 @@ def layout_graph(s, layout, srcs, style, tin, tout):
     return inputs, [labels[0] + f",{look},{treat}" + ",".join([""] + fx_in(tin, style) + fx_out(tout, D, style)) + "[b0]"]
 
 
+TREATMENTS = {"still": ("kenburns", "lighttable", "archive_print"), "video": ("plain", "drift", "tilt_shift", "newsreel")}
+AERIAL = re.compile(r"\b(aerial|drone|skyline|from above|bird'?s[- ]eye|overhead|cityscape|panorama)\b", re.I)
+
+
+def pick_treatment(sc, sh, entry, is_image, style, seed, prev):
+    """the look of one full-frame shot: Muse's choice (scene.treatment) when it fits the media, else a seeded pick
+    from the recipe's pools by what the shot is (a still, an aerial, an archive film, a normal clip)"""
+    want = (sc.get("treatment") or "").strip()
+    if want and want in TREATMENTS["still" if is_image else "video"]:
+        return want
+    pools = style.get("variety", {}).get("treatments", {})
+    if is_image:
+        pool = pools.get("still") or [["kenburns", 1]]
+    elif entry.get("source") == "archive":
+        pool = pools.get("archive_film") or [["newsreel", 1]]
+    elif AERIAL.search(" ".join(sh.get("queries") or sc.get("queries") or [])):
+        pool = pools.get("aerial_video") or [["tilt_shift", 1], ["plain", 1]]
+    else:
+        pool = pools.get("video") or [["plain", 1]]
+    names = [n for n, w in pool for _ in range(int(w))]
+    t = random.Random(seed).choice(names)
+    base = "kenburns" if is_image else "plain"
+    return base if t == prev and t not in ("kenburns", "plain", "newsreel") else t
+
+
+def treatment_filters(t):
+    """filters added after the picture is built (before the grade)"""
+    if t == "archive_print":
+        return ["hue=s=0", sepia_mixer(0.6), "eq=contrast=1.1", "noise=alls=14:allf=t", "vignette=PI/4"]
+    if t == "newsreel":
+        return ["hue=s=0", "eq=contrast=1.18:brightness='0.025*sin(n*2.3)':eval=frame", "noise=alls=22:allf=t+u",
+                "drawbox=x='mod(t*1597,iw)':y=0:w=2:h=ih:color=white@0.35:t=fill:enable='lt(mod(t*30,5),2)'",
+                "drawbox=x='mod(t*911+700,iw)':y=0:w=1:h=ih:color=black@0.4:t=fill:enable='lt(mod(t*30,7),2)'",
+                "vignette=PI/3.6"]
+    return []
+
+
 def shot_graph(s, src, info, style, tin, tout, overlays, srcs=None):
-    """-> (input args, filter_complex). s: {frames, k, layout}. overlays: [(list, x, y, offset, scale_leak)]"""
+    """-> (input args, filter_complex). s: {frames, k, layout, treatment}. overlays: [(list, x, y, offset, scale_leak)]"""
     N = s["frames"]
     D = N / FPS
     mo = style["motion"]
@@ -421,13 +458,24 @@ def shot_graph(s, src, info, style, tin, tout, overlays, srcs=None):
             zx, xx, yy = f"(1+{z}*on/{N}){P}", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
         base = f"[0:v]zoompan=z='{zx}':x='{xx}':y='{yy}':d={N}:s={W}x{H}:fps={FPS},setsar=1"
         inp = ["-i", str(src)]
+        if s.get("treatment") == "lighttable":
+            # a print on a dark desk: white border, slight tilt, soft shadow, a slow push in
+            ang = (-0.035, 0.028, -0.02, 0.04)[s["k"] % 4]
+            inp = ["-loop", "1", "-framerate", str(FPS), "-t", f"{D + 0.2:.3f}", "-i", str(src)]
+            base = (f"color=c=0x17130f:s={W}x{H}:r={FPS}:d={D + 0.2:.3f},noise=alls=10:allf=t,vignette=PI/3.2[desk];"
+                    f"[0:v]scale=1380:820:force_original_aspect_ratio=decrease,format=rgba,pad=iw+32:ih+32:16:16:color=0xF2EEE6,"
+                    f"rotate=a={ang}:c=none:ow=rotw({ang}):oh=roth({ang}),split=2[ph][ps];"
+                    f"[ps]colorchannelmixer=rr=0:gg=0:bb=0:aa=0.55,boxblur=18:2[sh];"
+                    f"[desk][sh]overlay=(W-w)/2+22:(H-h)/2+30[d1];[d1][ph]overlay=(W-w)/2:(H-h)/2,"
+                    f"zoompan=z='1+0.05*on/{N}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{H}:fps={FPS},setsar=1")
+        base += "".join("," + f for f in treatment_filters(s.get("treatment")))
     else:
         inp, slow = video_input(src, info, D)
         ar = info["width"] / max(1, info["height"])
         if ar < 1.5:   # vertical / square clip: blurred fill behind it
             base = (f"[0:v]fps={FPS}{slow},split=2[va][vb];[va]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
                     f"gblur=sigma=30,eq=brightness=-0.12[vbg];[vb]scale=-2:{H}[vfg];[vbg][vfg]overlay=(W-w)/2:0,setsar=1")
-        elif s["k"] % 3 == 1 and not punch:   # slow drift across a slightly larger frame: no two clips sit still alike
+        elif s.get("treatment") == "drift" and not punch:   # slow drift across a slightly larger frame
             dx = 1 if (s["k"] // 3) % 2 == 0 else -1
             base = (f"[0:v]fps={FPS}{slow},scale={int(W * 1.08)}:{int(H * 1.08)}:force_original_aspect_ratio=increase,"
                     f"crop={W}:{H}:x='(iw-ow)*({0.5 - 0.5 * dx}+{dx}*t/{D:.3f})':y='(ih-oh)/2',setsar=1")
@@ -436,6 +484,11 @@ def shot_graph(s, src, info, style, tin, tout, overlays, srcs=None):
         if punch:
             base += (f",zoompan=z='1+0.16*pow(max(0,1-in/9),2)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
                      f":d=1:s={W}x{H}:fps={FPS}")
+        if s.get("treatment") == "tilt_shift":   # miniature look for aerials: soft top and bottom, punchier colour
+            base += (",split=3[tA][tB][tC];[tB]gblur=sigma=5[tBb];[tC]gblur=sigma=12[tCb];"
+                     f"[tA]crop={W}:{int(H * 0.3)}:0:{int(H * 0.35)}[tAm];[tBb]crop={W}:{int(H * 0.52)}:0:{int(H * 0.24)}[tBm];"
+                     f"[tCb][tBm]overlay=0:{int(H * 0.24)}[tCB];[tCB][tAm]overlay=0:{int(H * 0.35)},eq=saturation=1.28:contrast=1.05")
+        base += "".join("," + f for f in treatment_filters(s.get("treatment")))
     chain = [base] + look_filters(style) + fx_in(tin, style) + fx_out(tout, D, style)
     fc = [",".join(chain) + "[b0]"]
     cur = "b0"
@@ -455,7 +508,7 @@ def main(a):
     need_tool("ffmpeg"); need_tool("ffprobe")
     job = Path(a.job).resolve()
     work = job.parent.parent
-    style = load_style(a.style)
+    style = load_style(a.style, job)
     tl = read_json(job / "timeline.json")
     media = read_json(job / "media.json")["shots"]
     rdir = job / "render"
@@ -483,6 +536,18 @@ def main(a):
         raise StepError("render", "a shot has no frames: rebuild the timeline", retry=False)
 
     seed = int(hashlib.md5(job.name.encode()).hexdigest()[:6], 16)   # each video its own pattern
+    prev_t = None
+    for s in shots:
+        if s["layout"] != "full":
+            s["treatment"] = None
+            continue
+        sc_id = int(s["sid"][1:5])
+        sc = next(x for x in tl["scenes"] if int(x["id"]) == sc_id)
+        sh = sc["shots"][int(s["sid"].split("_")[1])]
+        entry = media.get(s["sid"], {})
+        is_img = str(entry.get("file", "")).lower().endswith((".jpg", ".jpeg", ".png", ".webp"))
+        s["treatment"] = pick_treatment(sc, sh, entry, is_img, style, seed * 131 + s["k"], prev_t)
+        prev_t = s["treatment"]
     trans = pick_transitions(shots, style, seed)
     for i, s in enumerate(shots):   # strong transitions into / out of a held card distract: soften them
         if s["layout"] != "full":
@@ -646,6 +711,8 @@ def main(a):
     return {"video": str(final), "duration": round(p["duration"], 2), "size_mb": round(final.stat().st_size / 1e6, 1),
             "shots": len(shots), "transitions": counts, "text_items": sum(1 for it in items if it["kind"] != "caption"),
             "layouts": {k: sum(1 for s in shots if s["layout"] == k) for k in sorted({s["layout"] for s in shots})},
+            "treatments": {k: sum(1 for s in shots if s.get("treatment") == k) for k in sorted({s.get("treatment") or "-" for s in shots}) if k != "-"},
+            "recipe": {k: v for k, v in (style.get("recipe") or {}).items() if k != "seed"},
             "caption_pages": sum(1 for it in items if it["kind"] == "caption"), "sfx_events": n_ev,
             "render_min": round((time.time() - t_start) / 60, 1)}
 

@@ -40,6 +40,7 @@ The edit is planned **scene by scene like a documentary editor**: what the viewe
 - `pop_text` + `text_type`: a short on-screen word for a `full` scene (`year`, `date`, `place`, `name` + `pop_sub` role, `number`, `keyword`, `fact`, `quote`). At most 6 words / 42 characters.
 - `at`: the exact words in the scene's text where the text or card should land (the moment they are spoken). If left out, the pop_text or card words are looked for in the text; else the scene start.
 - `chapter`: a chapter title (≤40 chars) on the first scene of a new part; videos over 6 min, every 3-5 min. Not on scene 1.
+- `treatment` (optional): the look of the scene's full-frame shots. Photos: `kenburns`, `lighttable` (a print on a desk: objects, documents, portraits), `archive_print` (sepia print: the past). Video: `plain`, `drift`, `tilt_shift` (aerials, cities from above), `newsreel` (black-and-white film: the past). Left empty, the renderer picks one that fits each shot from the video's recipe (an archive.org film gets newsreel, an aerial often tilt-shift). Use it where the story asks (the 1970s → archive_print or newsreel), not everywhere.
 - `visual`: optional per-scene override (`stock`, `archive`, `ai33_image`, `muse_image`, `muse_video`).
 
 **Rhythm rules** (the timeline check enforces the first):
@@ -113,7 +114,7 @@ Never download from YouTube or re-upload other creators' videos.
 3. For a bad shot: delete `media/<shot>.*` (not the `.prep.jpg` of other shots), and in picks.json choose another candidate (or change the scene's queries and set its pick to null). Run fetch `--mode fetch`, then render again. Only changed shots re-render. One review round, then move on. Log what changed.
 
 ## Music
-- `ai33`: `ai33.py music --job <dir> --prompt "<style.music.mood_prompt>"`
+- `ai33`: `ai33.py music --job <dir> --prompt "<mood>"`, where `<mood>` = `variety.music_moods[recipe.music_mood]` from styles/documentary.json and the job's `recipe.json` (made by plan.py; it exists by this step)
 - `drive_folder`: list the audio files in `music_folder`, pick one at random (not the previous video's if possible), and download it as `<job>/music.mp3`.
 - `muse`: Muse's own music tool if it has one → `<job>/music.mp3`. If it has none, use `none` and log it.
 - `none`: voice + sound effects only.

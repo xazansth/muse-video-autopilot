@@ -93,12 +93,96 @@ def write_json(p, data):
     os.replace(tmp, p)  # atomic: a crash never leaves half a file
 
 
-def load_style(name):
+# One style ("documentary") whose look is re-drawn per video. The old style names still work:
+# each becomes "documentary" leaning to the pool entries that match its old look.
+STYLE_ALIASES = {
+    "history_documentary": {"fonts": ["serif", "classic"], "grades": ["warm", "faded_film"], "transitions": ["film", "calm"],
+                            "texture": ["filmic", "light"], "palettes": ["gold", "paper", "amber"]},
+    "true_crime_mystery": {"grades": ["bleach", "cool"], "palettes": ["crimson", "ice"], "transitions": ["dynamic", "punchy"],
+                           "fonts": ["impact", "condensed"], "text_kinds": ["typed"]},
+    "explainer_facts": {"transitions": ["punchy", "dynamic"], "grades": ["rich", "neutral"], "fonts": ["heavy", "poster", "impact"],
+                        "texture": ["clean"], "text_kinds": ["pop", "marker"]},
+    "business_biography": {"fonts": ["condensed", "serif"], "grades": ["neutral", "cool"], "transitions": ["clean", "calm"],
+                           "texture": ["clean", "light"], "palettes": ["ice", "gold", "paper"]},
+    "world_documentary": {"grades": ["cool", "teal_orange", "neutral"], "transitions": ["dynamic", "calm", "clean"]},
+}
+POOLS = ("palettes", "fonts", "grades", "transitions", "texture", "text_kinds", "placement")
+
+
+def make_recipe(style, seed, lean=None):
+    """one entry (by name) from every variety pool, seeded so a video keeps its look across resumes"""
+    rnd = random.Random(seed)
+    var, out = style.get("variety", {}), {"seed": seed}
+    for pool in POOLS:
+        items = var.get(pool) or []
+        names = [x["name"] for x in items]
+        allowed = [n for n in (lean or {}).get(pool, []) if n in names] or names
+        if allowed:
+            out[pool] = rnd.choice(allowed)
+    moods = var.get("music_moods") or []
+    if moods:
+        out["music_mood"] = rnd.randrange(len(moods))
+    return out
+
+
+def apply_recipe(style, r):
+    import copy
+    s = copy.deepcopy(style)
+    var = s.get("variety", {})
+    pick = {p: next((x for x in var.get(p, []) if x.get("name") == r.get(p)), None) for p in POOLS}
+    g = s["gfx"]
+    if pick["palettes"]:
+        pal = pick["palettes"]
+        g["accent"] = pal["accent"]
+        g["caption"]["hl_color"] = pal["accent"]
+        g["stamp_box"]["color"] = pal["dark"]
+        g["lower_third"]["bar"] = pal["dark"]
+        g["lower_third"]["sub_color"] = pal["soft"]
+        g["quote"]["card"] = pal["dark"]
+        s["leak_palette"] = pal["leak"]
+    if pick["fonts"]:
+        f = pick["fonts"]
+        g["font"], g["weight"], g["uppercase"], g["size"] = f["display"], f.get("weight"), f["uppercase"], f["size"]
+        g["title_card"].update(font=f["display"], weight=f.get("weight"), uppercase=f["uppercase"])
+        g.setdefault("layout", {})["display_font"] = f["display"]
+        g["layout"]["display_weight"] = f.get("weight")
+    if pick["grades"]:
+        s["grade"].update({k: v for k, v in pick["grades"].items() if k != "name"})
+    if pick["texture"]:
+        s["grade"]["grain"], s["grade"]["vignette"] = pick["texture"]["grain"], pick["texture"]["vignette"]
+    if pick["transitions"]:
+        s["transitions"] = {k: v for k, v in pick["transitions"].items() if k != "name"}
+    if pick["placement"]:
+        g.setdefault("positions", {}).update({k: v for k, v in pick["placement"].items() if k != "name"})
+    if pick["text_kinds"]:
+        s["kind_map"].update({k: v for k, v in pick["text_kinds"].items() if k != "name"})
+    moods = var.get("music_moods") or []
+    if moods and isinstance(r.get("music_mood"), int):
+        s["music"]["mood_prompt"] = moods[r["music_mood"] % len(moods)]
+    s["recipe"] = r
+    return s
+
+
+def load_style(name, job=None):
+    """the style; with a job folder, the video's own recipe applied (made once, kept in recipe.json)"""
+    lean = STYLE_ALIASES.get(name)
+    if lean is not None and not (STYLES_DIR / f"{name}.json").exists():
+        name = "documentary"
     p = STYLES_DIR / f"{name}.json"
     if not p.exists():
         have = sorted(x.stem for x in STYLES_DIR.glob("*.json"))
         raise StepError("style", f"unknown style '{name}'. Available: {', '.join(have)}", retry=False)
-    return read_json(p)
+    style = read_json(p)
+    if job is None or "variety" not in style:
+        return style
+    import hashlib
+    rp = Path(job) / "recipe.json"
+    r = read_json(rp) if rp.exists() else None
+    if not r:
+        seed = int(hashlib.md5(Path(job).resolve().name.encode()).hexdigest()[:8], 16)
+        r = make_recipe(style, seed, lean)
+        write_json(rp, r)
+    return apply_recipe(style, r)
 
 
 # ---------- tools ----------

@@ -169,7 +169,7 @@ def at(pts, w):
 
 def timeline(a):
     job = Path(a.job)
-    style = load_style(a.style)
+    style = load_style(a.style, a.job)
     pace = style["pace"]
     plan = read_json(job / "plan.json")
     scenes = plan.get("scenes") if isinstance(plan, dict) else None
@@ -204,6 +204,8 @@ def timeline(a):
             problems.append(f"scene {sid}: pop_sub longer than 48 chars")
         if s.get("chapter") and len(str(s["chapter"])) > 40:
             problems.append(f"scene {sid}: chapter title longer than 40 chars")
+        if s.get("treatment") not in (None, "", "kenburns", "lighttable", "archive_print", "plain", "drift", "tilt_shift", "newsreel"):
+            problems.append(f"scene {sid}: treatment must be kenburns, lighttable, archive_print (photos) or plain, drift, tilt_shift, newsreel (video)")
         sq = s.get("shot_queries")
         if sq is not None and (not isinstance(sq, list) or not all(isinstance(x, str) and x.strip() for x in sq)):
             problems.append(f"scene {sid}: shot_queries must be a list of strings (one per shot)")
@@ -273,6 +275,8 @@ def timeline(a):
             cuts = [start]           # the whole scene is the layout shot
         cuts.append(end)
         shots = [{"start": round(cuts[j], 3), "end": round(cuts[j + 1], 3)} for j in range(len(cuts) - 1)]
+        if s.get("treatment") not in (None, "", "kenburns", "lighttable", "archive_print", "plain", "drift", "tilt_shift", "newsreel"):
+            problems.append(f"scene {sid}: treatment must be kenburns, lighttable, archive_print (photos) or plain, drift, tilt_shift, newsreel (video)")
         sq = s.get("shot_queries") or []
         for j, sh in enumerate(shots):
             sh["dur"] = round(sh["end"] - sh["start"], 3)
@@ -284,7 +288,7 @@ def timeline(a):
                     "text": s["text"], "queries": s["queries"], "pop_text": s.get("pop_text") or "",
                     "text_type": s.get("text_type") or ("keyword" if s.get("pop_text") else ""),
                     "pop_sub": s.get("pop_sub") or "", "chapter": s.get("chapter") or "",
-                    "visual": s.get("visual") or "", "layout": lay, "card": s.get("card") or {},
+                    "visual": s.get("visual") or "", "treatment": s.get("treatment") or "", "layout": lay, "card": s.get("card") or {},
                     "pop_t": round(min(max(pop_t, start), end - 0.8), 3), "shots": shots})
         card = out[-1]["card"]
         if lay == "bullets" and isinstance(card.get("at"), list):   # each point appears when it is said
