@@ -5,6 +5,7 @@ Muse reads that line to decide the next step and never guesses: ok=false
 always carries "error" (what failed) and "step" (where).
 Exit code 0 = ok, 1 = failed, 2 = bad input or setup.
 """
+import http.client as httpclient  # (not "http": this module has its own http() function)
 import json
 import os
 import random
@@ -259,8 +260,9 @@ def http(url, step, method="GET", headers=None, data=None, auth=None, timeout=60
                 delay = min(delay * 2, 120)
                 continue
             raise StepError(step, last, retry=e.code in (408, 409))
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
-            last = f"network error to {urllib.parse.urlsplit(url).netloc}: {e}"
+        except (urllib.error.URLError, TimeoutError, ConnectionError, httpclient.HTTPException) as e:
+            # HTTPException covers IncompleteRead: a response cut off mid-body (found live on AI33's STT result)
+            last = f"network error to {urllib.parse.urlsplit(url).netloc}: {type(e).__name__}: {e}"
             if _is_cert_error(e):  # will not fix itself by waiting
                 raise StepError(step, last + " (this computer's CA certificates need updating)", retry=False)
             log(f"{last} - retry {attempt}/{tries}")

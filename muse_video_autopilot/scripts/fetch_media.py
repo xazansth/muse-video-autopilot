@@ -417,7 +417,9 @@ def mode_candidates(a):
             qs = [q for q in requery[sh["sid"]] if isinstance(q, str) and q.strip()][:4]
             if not qs:
                 raise StepError("fetch", f"{a.requery}: {sh['sid']} has no queries", retry=False)
-            sh = {**sh, "scene": {**sh["scene"], "queries": qs}}
+            # the shot's own queries are what gather() searches (found live: replacing only the scene's
+            # queries meant round 2 searched the old words again)
+            sh = {**sh, "queries": qs, "scene": {**sh["scene"], "queries": qs}}
             used_here = used | near | {c["id"] for c in offered}
         else:
             used_here = used | near
