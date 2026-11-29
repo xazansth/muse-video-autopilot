@@ -552,7 +552,10 @@ def mode_candidates(a):
     write_json(job / "candidates.json", table)
     sheets = contact_sheets(job, rows, a.per_shot, prefix="retry" if requery is not None else "sheet")
     empty = [sh["sid"] for sh, c in rows if not c]
+    if not any(s in order for s in ("pexels", "pixabay")) or not any(creds.available(f"custom.{s}") for s in ("pexels", "pixabay")):
+        log("WARNING: no Pexels / Pixabay key - candidates are photos and archive film only")
     return {"next": "rank", "sheets": sheets, "shots": len(rows), "shots_without_candidates": empty,
+            "stock_video": any(creds.available(f"custom.{s}") for s in ("pexels", "pixabay")),
             "picks_file": str(job / "picks.json"), "round": 2 if requery is not None else 1}
 
 
