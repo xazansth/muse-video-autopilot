@@ -3,6 +3,6 @@ title: Muse Video Autopilot
 description: Turns Google Sheet rows (title, script or voice-over) into finished, styled 16:9 faceless videos in Google Drive, on a twice-daily schedule with no questions.
 category: video
 include_in_prompt: true
-version: 4.1.1
+version: 4.1.2
 author: xazansth
 license: MIT

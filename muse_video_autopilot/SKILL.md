@@ -25,7 +25,8 @@ Reference files: read them when you reach their step.
 | a scheduled task, "run video autopilot", "process my video sheet" | **Run** |
 | "video autopilot status" | **Status**: read the Dashboard tab and the Videos rows, and report what's being made now, the queue, counts per Status, rows in `ERROR`/`FAILED` with their Error, `last_run` and `skill_version`. Change nothing. |
 | "redo V0007" | set that row's Status to `REDO`, then do a **Run** |
-| "update video autopilot" | **Update**: wait until `run_lock` is empty, run `update.py apply`, then do R1's migrate step. Report the result. |
+| "update video autopilot" | **Update**: wait until `run_lock` is empty, run `update.py apply --channel <Settings.update_channel>`, then do R1's migrate step. Report the result. |
+| "test the newest version", "update from main" | **Test update**: wait until `run_lock` is empty, run `update.py apply --channel main` (the newest, not yet proven version), then R1's migrate step. Use it only for a test video the user asked for. The next scheduled run goes back to `update_channel` (stable). |
 
 ---
 
@@ -37,7 +38,7 @@ Reference files: read them when you reach their step.
    - `custom.pexels`: host `api.pexels.com`, header `Authorization` (optional, free)
    - `custom.pixabay`: host `pixabay.com`, query parameter `key` (optional, free)
    Send the secure setup links. Don't continue until `custom.ai33` exists. Scripts use them through `dynamic_credentials` (`add_surrogate_to_request` for headers, `url_with_surrogate_query_param` for Pixabay). Check that `scripts/creds.py` matches the helper's signatures.
-3. **Version.** `python3 $SKILL_DIR/scripts/update.py apply`, so the newest version is installed and `VERSION` is written.
+3. **Version.** `python3 $SKILL_DIR/scripts/update.py apply --channel stable`, so the newest tested version is installed and `VERSION` is written.
 4. **Selftest.** `python3 $SKILL_DIR/scripts/selftest.py --live`. All required checks must pass. Keep `render_speed`.
 5. **Motion graphics.** `python3 $SKILL_DIR/scripts/motion.py setup` installs Node packages and a headless Chrome into `$WORK/tools/motion` (kept across restarts) and renders a 1-second test. If it fails, report the error; videos still render (map/chart/timeline scenes become plain cards).
 6. **Sound library.** `python3 $SKILL_DIR/scripts/ai33.py sfx-library --work ~/workspace/video-autopilot` (made once; sounds that fail fall back to the built-in ones).
@@ -60,7 +61,7 @@ Reference files: read them when you reach their step.
 ### R1. Start
 1. Read `$WORK/config.json`. If it's missing, find the spreadsheet in Drive. 0 or 2+ found → stop with "run Setup".
 2. **Lock:** if `Settings.run_lock` is set and less than 20 hours old, log `run skipped: previous run still working` and stop. Otherwise write `run_lock` = `<run id> <ISO time>`.
-3. **Auto-update** (when `auto_update` = `on`): `update.py check`. If `update` is true, run `update.py apply`. On `ok` → log `updated <from>→<to>` and re-read this SKILL.md before continuing (it may have changed). On failure, it has already rolled back: log the error and continue on the current version. Write `Settings.skill_version` = the installed sha.
+3. **Auto-update** (when `auto_update` = `on`): `update.py check --channel <Settings.update_channel>` (blank → `stable`). If `update` is true, run `update.py apply --channel <same>`. On `ok` → log `updated <from>→<to>` and re-read this SKILL.md before continuing (it may have changed). On failure, it has already rolled back: log the error and continue on the current version. Write `Settings.skill_version` = the installed sha.
 4. **Migrate the sheet** to `references/sheet_schema.json` by its `migrate` rule. If anything was added, log it.
 5. Read all four tabs and map columns by header name. Validate Settings: `voice_id` prefix, `default_style` exists, numbers are numbers. Bad values fall back to the defaults in sheet_schema.json, and each one is logged.
 6. `selftest.py`: if it fails, log the reason, write it to the Dashboard ("stopped: …"), clear the lock, and stop.

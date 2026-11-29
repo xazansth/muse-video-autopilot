@@ -56,6 +56,7 @@
         ["max_videos_per_run", "2", "upper limit per run"],
         ["ai_images_max_per_video", "10", "spending cap for ai33_image"],
         ["auto_update", "on", "on: each run installs the newest skill from GitHub (rolls back if its selftest fails)"],
+        ["update_channel", "stable", "stable: only versions that have made a real test video (recommended) | main: the newest work, untested"],
         ["run_lock", "", "managed: do not edit"],
         ["last_run", "", "managed"],
         ["render_speed", "", "managed: measured by the selftest"],

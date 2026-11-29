@@ -46,7 +46,7 @@ Every key, its default and its meaning are in `sheet_schema.json`. The main ones
 - **Editing:** `intro_card`, `chapter_cards`, `footage_ranking`, `candidates_per_shot`
 - **Limits:** `max_videos_per_run`, `ai_images_max_per_video`
 - **Script:** `language`, `channel_notes`
-- **Upkeep:** `auto_update`
+- **Upkeep:** `auto_update`, `update_channel` (`stable`: only versions proven by a real test video; `main`: the newest, untested work)
 - **Managed by Muse, don't edit:** `run_lock`, `last_run`, `render_speed`, `skill_version`, `schema_version`
 
 ## Tab `Dashboard`: the status at a glance
