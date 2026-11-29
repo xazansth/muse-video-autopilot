@@ -41,6 +41,8 @@ No sheet template to copy: Muse builds the sheet itself from [sheet_schema.json]
 6. **Test:** add one row to `Videos` (Title + your Audio link, or Title only + Minutes) and say **"run video autopilot"** (a fresh Muse side chat per test keeps it focused). Watch the video.
 7. **Schedule:** when a test video looks right, say **"create the 06:00 and 18:00 schedule"**.
 
+**Website approvals:** Muse asks you once per website a program contacts ("Allow Muse to share information with …?"). Muse's Browser settings don't cover this. During setup Muse runs `netcheck.py`, which touches every site the skill uses; choose **"Always allow this site"** on each card and scheduled runs never stop to ask. The sites: ai33.pro, pexels.com, pixabay.com, wikimedia.org, openverse.org, staticflickr.com, archive.org, nasa.gov, github.com, npmjs.org, googleapis.com, pypi.org, pythonhosted.org, nodesource.com, ubuntu.com. Already set up? Tell Muse **"run netcheck"**.
+
 Then just add rows. To see progress, say **"video autopilot status"**; to update now, **"update video autopilot"**. Audio and script files must be readable by the Google account connected to that Muse (in its Drive, or shared with it). Use one sheet per Muse account.
 
 ## The sheet (short version)

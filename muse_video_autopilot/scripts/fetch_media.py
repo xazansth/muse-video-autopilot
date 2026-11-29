@@ -186,7 +186,10 @@ def s_openverse(q, want_video):
     if want_video:
         return []
     d = http("https://api.openverse.org/v1/images/?" + urllib.parse.urlencode({
-        "q": q, "license": "cc0,pdm,by", "aspect_ratio": "wide", "page_size": 20, "mature": "false"}), "fetch", **SK)
+        "q": q, "license": "cc0,pdm,by", "aspect_ratio": "wide", "page_size": 20, "mature": "false",
+        # only sources whose files come from hosts approved at setup (netcheck.py): a scheduled run
+        # can't stop to ask for a new website
+        "source": "flickr,wikimedia"}), "fetch", **SK)
     res = []
     for r in d.get("results", []):
         lic = OPENVERSE_LIC.get(str(r.get("license", "")).lower())
