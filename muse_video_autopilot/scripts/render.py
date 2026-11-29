@@ -368,15 +368,22 @@ def mix_audio(job, style, music, sfx_wav, music_db=None):
 # ---------- one shot ----------
 
 def video_input(src, info, D):
-    """input args + a speed filter: a clip shorter than the shot is slowed (up to 2x) and then
-    held, never looped (found live: loops read as the same footage twice)."""
+    """input args + the clip's timing filters, ending at {FPS} fps.
+    A clip shorter than the shot is slowed (up to 2x) and then held, never looped (found live: loops read
+    as the same footage twice). Frame rate: a 25 / 24 / 50 fps clip (most stock) or a slowed one, made 30
+    with `fps`, repeats a frame every few frames: a visible stutter (measured on V0006: every 6th frame
+    identical on 25 fps clips). `framerate` blends neighbouring frames instead, so motion stays even."""
     start = 0.5 if info["duration"] > D + 1.5 else 0
     avail = max(0.1, info["duration"] - start)
-    slow = ""
-    if avail < D:
-        f = min(D / avail, 2.0)
-        slow = f",setpts={f:.4f}*PTS,tpad=stop_mode=clone:stop_duration={D:.3f}"
-    return ["-ss", str(start), "-i", str(src)], slow
+    f = min(D / avail, 2.0) if avail < D else 1.0
+    src_fps = info.get("fps") or FPS
+    eff = src_fps / f
+    clean = any(abs(eff - FPS * m) < 0.05 * FPS for m in (1, 2))   # 30 or 60: whole frames line up
+    chain = f"setpts={f:.4f}*PTS," if f > 1 else ""
+    chain += f"fps={FPS}" if clean else f"framerate=fps={FPS}"
+    if f > 1:
+        chain += f",tpad=stop_mode=clone:stop_duration={D:.3f}"
+    return ["-ss", str(start), "-i", str(src)], chain
 
 
 KB_W, KB_H = W, H   # photo moves run at the final size: Muse has ~1.5 CPUs, where cubic at 2112 px cost 6x
@@ -415,7 +422,7 @@ def layout_graph(s, layout, srcs, style, tin, tout):
         else:
             inp, slow = video_input(src, info, D)
             inputs += inp
-            ch = f"[{idx}:v]fps={FPS}{slow},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1"
+            ch = f"[{idx}:v]{slow},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1"
         labels.append(ch)
     look = ",".join(look_filters(style))
     acc = style["gfx"].get("accent", "#FFFFFF").lstrip("#")
@@ -563,14 +570,14 @@ def shot_graph(s, src, info, style, tin, tout, overlays, srcs=None):
         inp, slow = video_input(src, info, D)
         ar = info["width"] / max(1, info["height"])
         if ar < 1.5:   # vertical / square clip: blurred fill behind it
-            base = (f"[0:v]fps={FPS}{slow},split=2[va][vb];[va]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
+            base = (f"[0:v]{slow},split=2[va][vb];[va]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
                     f"gblur=sigma=30,eq=brightness=-0.12[vbg];[vb]scale=-2:{H}[vfg];[vbg][vfg]overlay=(W-w)/2:0,setsar=1")
         elif s.get("treatment") == "drift" and not punch:   # slow drift across a slightly larger frame
             dx = 1 if (s["k"] // 3) % 2 == 0 else -1
-            base = (f"[0:v]fps={FPS}{slow},scale={int(W * 1.08)}:{int(H * 1.08)}:force_original_aspect_ratio=increase,"
+            base = (f"[0:v]{slow},scale={int(W * 1.08)}:{int(H * 1.08)}:force_original_aspect_ratio=increase,"
                     f"crop={W}:{H}:x='(iw-ow)*({0.5 - 0.5 * dx}+{dx}*t/{D:.3f})':y='(ih-oh)/2',setsar=1")
         else:
-            base = f"[0:v]fps={FPS}{slow},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1"
+            base = f"[0:v]{slow},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1"
         if punch:
             base += "," + kenburns("(1+0.16*pow(max(0,1-on/9),2))")
         if s.get("treatment") == "tilt_shift":   # miniature look for aerials: soft top and bottom, punchier colour

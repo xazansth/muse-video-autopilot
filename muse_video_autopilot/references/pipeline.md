@@ -80,6 +80,8 @@ When `footage_ranking` = `on`:
    - disaster footage from another event or country presented as the one in the line
    - "lifestyle stock" that only shares a mood (popcorn by a fire for a line about heaters)
    - the same clip already picked for another shot (each clip once per video; fetch refuses repeats)
+   - **a stranger's face under a real person's name.** When the shot's text names a person (lower third, frame or profile card, "who" line), the picture must be that real person (an archive photo whose title names them) or show no identifiable face: a silhouette from behind, hands, the place, a book, a document, a flag. A stock model under "NEVILLE GODDARD" or "ABDULLAH" tells viewers that is him (found live in V0006: a model's eyes as Neville, a stranger in a turban as Abdullah).
+   - legible text in the picture that says something else (a bank fraud alert on a phone, an app, a shop sign) when the line is not about it
    **Read the grey title line under every candidate** (its title or tags from the source). A title naming another country, city or event (e.g. "Ukraine missile strike", "Turkey earthquake", "Christmas market") is a 2, however well the picture fits. A missing title is not a reason to reject.
    A precise **photo** of the right object beats a vague video. Score honestly: a 6 is "acceptable filler", only for connective lines.
    For a `split` shot also give `pick2` (the right side): a different candidate.
@@ -87,6 +89,7 @@ When `footage_ranking` = `on`:
 3. **Round 2 for shots with no good pick** (pick `null` or score below 6). Don't leave them to the fetcher: its automatic search picks blind (live, 5 of 66 blind picks in a 20-minute video showed the wrong thing: a zombie hand, an oden pot, a soap bubble). Write `requery.json` = `{"<shot>": ["<new query>", …]}` with 2-4 **new, more visual** queries per shot: describe what can be filmed (e.g. "hands holding heat pack snow", not "kairo history"), and widen to a related subject when the exact one has no footage. Run `fetch_media.py … --mode candidates --requery requery.json --per-shot <n>`, look at every `candidates/retry_NN.jpg` (new candidates are numbered after the old ones), and update those shots in picks.json. One round 2 only.
 4. `fetch_media.py … --mode fetch` downloads the picks (backups if a pick fails) and checks every file. Shots still without a pick are searched automatically and listed in `auto_filled`; the review checks each of them.
 5. **Variety check:** look at every `candidates/picked_NN.jpg` (all chosen pictures in story order). If two shots more than a scene apart show **the same people, room, place or shoot** (stock sites sell many clips of one shoot under different ids; found live: the same family at the same table at 0:21 and 2:54), keep the better-fitting one, set the other to its backup (or round 2), delete that shot's `media/<shot>.*` and run fetch again. Only near-identical repeats are caught automatically (`same_shoot_skips`).
+   Also look for **runs of one kind of picture**: never more than 2 shots in a row of the same kind (sunsets, skies, moons, a phone in hands, a person at a window). Found live in V0006: four sunsets in the last 30 seconds, a sky clip followed by a sky photo. Swap the middle ones for their backups or a round-2 query that shows the line's action.
 When `footage_ranking` = `off`, run only `--mode auto`.
 
 **Other outcomes:**
@@ -114,7 +117,7 @@ Never download from YouTube or re-upload other creators' videos.
 
 ## Visual review (after render, before upload)
 1. `review_sheet.py --job <dir>`: contact sheets in `review/sheet_NN.jpg` with one frame from the middle of **every** shot (each tile = time + shot id, 16 per sheet; a 20-minute video with 218 shots gives 14 sheets). Shots nobody ranked are labelled **AUTO** in red: check those first. Look at every sheet.
-2. Flag only **clear** problems: the wrong subject, a burned-in watermark or logo, dominant foreign text, gore or nudity, a black or blank frame, or on-screen text that is cut off or overlaps other text.
+2. Flag only **clear** problems: the wrong subject, a burned-in watermark or logo, dominant foreign text, gore or nudity, a black or blank frame, on-screen text that is cut off or overlaps other text, **a named real person shown with a stranger's face** (always fix: swap to a no-face picture of the place, an object or a silhouette), legible unrelated text in the picture, or 3+ shots in a row of the same kind of picture.
 3. For a bad shot: delete `media/<shot>.*` (not the `.prep.jpg` of other shots), and in picks.json choose another candidate (or change the scene's queries and set its pick to null). Run fetch `--mode fetch`, then render again. Only changed shots re-render. One review round, then move on. Log what changed.
 
 ## Music

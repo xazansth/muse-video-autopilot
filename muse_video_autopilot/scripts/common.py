@@ -218,7 +218,16 @@ def probe(path):
     v = next((s for s in d.get("streams", []) if s.get("codec_type") == "video"), None)
     a = next((s for s in d.get("streams", []) if s.get("codec_type") == "audio"), None)
     dur = float(d.get("format", {}).get("duration") or (v or a or {}).get("duration") or 0)
-    return {"duration": dur, "vduration": float((v or {}).get("duration") or dur),
+    fps = 0.0
+    for key in ("avg_frame_rate", "r_frame_rate"):
+        try:
+            n, dd = str((v or {}).get(key) or "0/0").split("/")
+            if float(dd) and 1 <= float(n) / float(dd) <= 240:
+                fps = float(n) / float(dd)
+                break
+        except ValueError:
+            pass
+    return {"duration": dur, "vduration": float((v or {}).get("duration") or dur), "fps": fps,
             "width": int(v["width"]) if v else 0, "height": int(v["height"]) if v else 0,
             "has_video": v is not None, "has_audio": a is not None,
             "is_image": bool(v) and (d.get("format", {}).get("format_name", "") in ("image2", "png_pipe", "jpeg_pipe", "webp_pipe")
