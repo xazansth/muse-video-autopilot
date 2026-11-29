@@ -26,6 +26,7 @@ Reference files: read them when you reach their step.
 | "video autopilot status" | **Status**: read the Dashboard tab and the Videos rows, and report what's being made now, the queue, counts per Status, rows in `ERROR`/`FAILED` with their Error, `last_run` and `skill_version`. Change nothing. |
 | "redo V0007" | set that row's Status to `REDO`, then do a **Run** |
 | "update video autopilot" | **Update**: wait until `run_lock` is empty, run `update.py apply --channel <Settings.update_channel>`, then do R1's migrate step. Report the result. |
+| "run netcheck", "check website approvals" | **Netcheck**: `python3 $SKILL_DIR/scripts/netcheck.py`; for each approval card tell the user to choose "Always allow this site"; repeat until `ok`. Report the sites. |
 | "test the newest version", "update from main" | **Test update**: wait until `run_lock` is empty, run `update.py apply --channel main` (the newest, not yet proven version), then R1's migrate step. Use it only for a test video the user asked for. The next scheduled run goes back to `update_channel` (stable). |
 
 ---
@@ -38,6 +39,7 @@ Reference files: read them when you reach their step.
    - `custom.pexels`: host `api.pexels.com`, header `Authorization` (optional, free)
    - `custom.pixabay`: host `pixabay.com`, query parameter `key` (optional, free)
    Send the secure setup links. Don't continue until `custom.ai33` exists. Scripts use them through `dynamic_credentials` (`add_surrogate_to_request` for headers, `url_with_surrogate_query_param` for Pixabay). Check that `scripts/creds.py` matches the helper's signatures.
+2b. **Network approvals, now, while the user is here.** `python3 $SKILL_DIR/scripts/netcheck.py` touches every website the skill uses. Each new one shows an approval card: tell the user to choose **"Always allow this site"** on every card (the Browser settings don't cover programs). Run it again until it returns `ok`. Without this, a scheduled run stops at the first new site and waits for a click nobody gives.
 3. **Version.** `python3 $SKILL_DIR/scripts/update.py apply --channel stable`, so the newest tested version is installed and `VERSION` is written.
 4. **Selftest.** `python3 $SKILL_DIR/scripts/selftest.py --live`. All required checks must pass. Keep `render_speed`.
 5. **Motion graphics.** `python3 $SKILL_DIR/scripts/motion.py setup` installs Node packages and a headless Chrome into `$WORK/tools/motion` (kept across restarts) and renders a 1-second test. If it fails, report the error; videos still render (map/chart/timeline scenes become plain cards).
@@ -106,4 +108,5 @@ Resolve per row (row value → Settings default): style (one style, `documentary
 - Footage only from the sources in `fetch_media.py` or AI-generated as the row asks. Never download from YouTube or sites whose terms forbid it. Every video ships with `CREDITS.md`.
 - Never delete anything in Drive. Never touch rows that are `DONE`, `FAILED` or `SKIP`.
 - Keep every file a run needs (helper scripts, partial picks, downloads) in the job folder or `$WORK`, never in `/tmp`: the computer can restart mid-run and `/tmp` is wiped (seen live). Scripts resume from what is in the job folder.
+- A website approval needed during a scheduled run means one was missed at setup: don't wait. Mark the row `ERROR` with "needs website approval: <site>" (retry next run), put it in the Dashboard's `Needs you`, and tell the user to run `netcheck.py` with you once.
 - Don't edit the skill's files by hand. Fixes come from GitHub through `update.py`. If a script is broken, report it with the exact error.
