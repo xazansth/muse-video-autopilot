@@ -13,6 +13,7 @@ next to it (state/*_task.json): the first live run is how the result field names
 """
 import argparse
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -93,6 +94,15 @@ def forget(job, kind):
 
 # ---------- commands ----------
 
+def norm_voice(v):
+    """the voice ID as AI33 wants it. A bare ElevenLabs ID (20 letters/digits, as copied from
+    ElevenLabs) gets its elevenlabs_ prefix, so a row with just the ID still works."""
+    v = (v or "").strip()
+    if re.fullmatch(r"[A-Za-z0-9]{20}", v):
+        return "elevenlabs_" + v
+    return v
+
+
 def preflight(a):
     if not a.voice or not a.voice.startswith(PREFIXES):
         raise StepError("voice", f"voice id '{a.voice}' must start with one of: {', '.join(PREFIXES)}", retry=False)
@@ -106,7 +116,7 @@ def preflight(a):
         found = any(v.get("voice_id") == a.voice for v in (res or {}).get("data", []))
     except StepError as e:
         log(f"voice lookup failed ({e.msg}), will rely on the TTS call")
-    return {"credits": credits, "voice_found": found,
+    return {"credits": credits, "voice": a.voice, "voice_found": found,
             "note": "" if found else "voice not found by search: TTS will confirm it (a wrong id fails there)"}
 
 
@@ -316,6 +326,8 @@ def cli():
     x.add_argument("--out", required=True)
     x = sp.add_parser("music"); x.add_argument("--job", required=True); x.add_argument("--prompt", required=True)
     a = ap.parse_args()
+    if getattr(a, "voice", None):
+        a.voice = norm_voice(a.voice)
     if a.cmd == "tts" and not 0.5 <= a.speed <= 1.5:
         raise StepError("tts", "speed must be 0.5-1.5", retry=False)
     return {"preflight": preflight, "tts": tts, "stt": stt, "image": image, "music": music,
