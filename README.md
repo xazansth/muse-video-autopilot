@@ -27,17 +27,21 @@ Muse also picks a **layout per scene** from what the narration says (stat, numbe
 
 Shot treatments are our own ffmpeg work. Some of the ideas (light table, newsreel, tilt-shift, archive print) were inspired by the film styles in [Lemo-Opuscar](https://github.com/lemomo-ai/lemo-opuscar) by Lemomo (LemoLab); none of its code or docs is copied.
 
-## Setup (about 10 minutes, once per person)
-1. **Muse → Settings → Connectors:** connect **Google Drive** and **Google Sheets**.
-2. Send Muse:
-   > Install the skill from https://github.com/xazansth/muse-video-autopilot (folder `muse_video_autopilot`), then set up video autopilot.
-3. Muse asks for your keys through **secure links** (they go into Muse's Secure Vault, never into the sheet):
-   - **AI33** API key (required)
-   - **Pexels** and **Pixabay** API keys (optional and free; much more real video footage)
-4. Give Muse your **AI33 voice ID** (or let it list voices for you to pick).
-5. Muse creates the **Video Autopilot** sheet and Drive folders, makes the sound-effect library, runs a self-test, and schedules runs at **06:00 and 18:00**.
+## Setup (about 10 minutes, once per Muse account)
+No sheet template to copy: Muse builds the sheet itself from [sheet_schema.json](muse_video_autopilot/references/sheet_schema.json), in the Google account connected to that Muse.
 
-Then add titles to the `Videos` tab. To start right away, say **"run video autopilot"**. To see progress, say **"video autopilot status"**. To update now, say **"update video autopilot"**.
+1. **Muse → Settings → Connectors:** connect **Google Drive** and **Google Sheets** (and **Google Docs** if you will paste scripts as Docs: optional, Muse can also read them through Drive).
+2. Send Muse:
+   > Install the skill from https://github.com/xazansth/muse-video-autopilot (folder `muse_video_autopilot`), then set up video autopilot. Don't create the schedule until I approve a test video.
+3. Muse asks for your keys through **secure links** (they go into Muse's Secure Vault, never into the sheet or chat):
+   - **AI33** API key (required: voice, speech-to-text, music)
+   - **Pexels** and **Pixabay** API keys (optional and free; much more real video footage)
+4. Give Muse your **AI33 voice ID** (or let it list voices for you to pick). Not needed if you always supply your own audio.
+5. Muse installs the newest version, runs a self-test, makes the sound-effect library, and creates the **Video Autopilot** sheet and Drive folder. It gives you both links.
+6. **Test:** add one row to `Videos` (Title + your Audio link, or Title only + Minutes) and say **"run video autopilot"** (a fresh Muse side chat per test keeps it focused). Watch the video.
+7. **Schedule:** when a test video looks right, say **"create the 06:00 and 18:00 schedule"**.
+
+Then just add rows. To see progress, say **"video autopilot status"**; to update now, **"update video autopilot"**. Audio and script files must be readable by the Google account connected to that Muse (in its Drive, or shared with it). Use one sheet per Muse account.
 
 ## The sheet (short version)
 `Videos`: **Title** (required) · Script · Audio · Style · Minutes · Visuals · Music · SFX · Captions · Voice ID · Notes · **Sources** (exactly where footage may come from, e.g. `pexels,pixabay,wikimedia,archive,nasa,own` for real footage only, or `own` for only your clips) · **Footage Links** (your own or licensed clips: Drive links or direct file links), then the columns Muse fills: Status, Step, Error, Video Link…
