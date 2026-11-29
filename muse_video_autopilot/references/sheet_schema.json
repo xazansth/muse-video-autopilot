@@ -38,7 +38,7 @@
         ["default_minutes", "10", "target length for scripts Muse writes"],
         ["default_visuals", "mixed", "mixed | stock | archive | ai33_image | muse_image | muse_video"],
         ["default_music", "none", "none | ai33 | drive_folder | muse"],
-        ["default_sources", "", "blank = from Visuals. Or a comma list of: pexels, pixabay, wikimedia, archive, nasa, own, ai33_image. Real footage only: pexels,pixabay,wikimedia,archive,nasa,own. Own clips only: own"],
+        ["default_sources", "", "blank = from Visuals. Or a comma list of: pexels, pixabay, wikimedia, openverse, archive, nasa, own, ai33_image. Real footage only: pexels,pixabay,wikimedia,openverse,archive,nasa,own. Own clips only: own"],
         ["music_volume_db", "", "blank = the style's level; e.g. -18 louder, -24 quieter"],
         ["music_folder", "", "Drive folder link with your own music (for drive_folder)"],
         ["default_sfx", "on", "on | off: sound effects on transitions and text"],

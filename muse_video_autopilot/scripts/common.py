@@ -107,7 +107,8 @@ STYLE_ALIASES = {
                            "texture": ["clean", "light"], "palettes": ["ice", "gold", "paper"]},
     "world_documentary": {"grades": ["cool", "teal_orange", "neutral"], "transitions": ["dynamic", "calm", "clean"]},
 }
-POOLS = ("palettes", "fonts", "grades", "transitions", "texture", "text_kinds", "placement")
+POOLS = ("palettes", "fonts", "grades", "transitions", "texture", "text_kinds", "placement", "pacing", "type_pairs",
+         "text_sets")
 
 
 def make_recipe(style, seed, lean=None):
@@ -157,6 +158,11 @@ def apply_recipe(style, r):
         g.setdefault("positions", {}).update({k: v for k, v in pick["placement"].items() if k != "name"})
     if pick["text_kinds"]:
         s["kind_map"].update({k: v for k, v in pick["text_kinds"].items() if k != "name"})
+    if pick.get("type_pairs"):
+        g["type_pair"] = {k: v for k, v in pick["type_pairs"].items() if k != "name"}
+    if pick.get("text_sets"):   # key words and facts rotate through the video's own text effects
+        s["text_set"] = list(pick["text_sets"]["effects"])
+        s["kind_map"]["keyword"] = s["kind_map"]["fact"] = "auto"
     moods = var.get("music_moods") or []
     if moods and isinstance(r.get("music_mood"), int):
         s["music"]["mood_prompt"] = moods[r["music_mood"] % len(moods)]
@@ -183,6 +189,12 @@ def load_style(name, job=None):
         seed = int(hashlib.md5(Path(job).resolve().name.encode()).hexdigest()[:8], 16)
         r = make_recipe(style, seed, lean)
         write_json(rp, r)
+    else:   # a recipe from an older version: draw only the pools it lacks, keep everything it has
+        new = make_recipe(style, int(r.get("seed", 0)) + 101, lean)
+        missing = {k: new[k] for k in POOLS if k not in r and k in new}
+        if missing:
+            r.update(missing)
+            write_json(rp, r)
     return apply_recipe(style, r)
 
 
@@ -218,7 +230,16 @@ def probe(path):
     v = next((s for s in d.get("streams", []) if s.get("codec_type") == "video"), None)
     a = next((s for s in d.get("streams", []) if s.get("codec_type") == "audio"), None)
     dur = float(d.get("format", {}).get("duration") or (v or a or {}).get("duration") or 0)
-    return {"duration": dur, "vduration": float((v or {}).get("duration") or dur),
+    fps = 0.0
+    for key in ("avg_frame_rate", "r_frame_rate"):
+        try:
+            n, dd = str((v or {}).get(key) or "0/0").split("/")
+            if float(dd) and 1 <= float(n) / float(dd) <= 240:
+                fps = float(n) / float(dd)
+                break
+        except ValueError:
+            pass
+    return {"duration": dur, "vduration": float((v or {}).get("duration") or dur), "fps": fps,
             "width": int(v["width"]) if v else 0, "height": int(v["height"]) if v else 0,
             "has_video": v is not None, "has_audio": a is not None,
             "is_image": bool(v) and (d.get("format", {}).get("format_name", "") in ("image2", "png_pipe", "jpeg_pipe", "webp_pipe")

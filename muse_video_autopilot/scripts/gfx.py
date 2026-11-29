@@ -207,6 +207,14 @@ def place(canvas_w, canvas_h, position, anchor_pad=0):
         return (W - canvas_w) // 2, H - 150 - canvas_h + anchor_pad
     if position == "mid_left":
         return MARGIN - anchor_pad, int(H * 0.60) - canvas_h // 2
+    if position == "lower_right":
+        return W - MARGIN - canvas_w + anchor_pad, H - 150 - canvas_h + anchor_pad
+    if position == "mid_right":
+        return W - MARGIN - canvas_w + anchor_pad, int(H * 0.60) - canvas_h // 2
+    if position == "upper_left":
+        return MARGIN - anchor_pad, 150 - anchor_pad
+    if position == "upper_right":
+        return W - MARGIN - canvas_w + anchor_pad, 150 - anchor_pad
     if position == "upper_center":
         return (W - canvas_w) // 2, 140 - anchor_pad
     if position == "bottom":
@@ -823,6 +831,8 @@ KINDS = {"pop": lambda it, g, fr: k_simple(it, g, fr, "pop"),
          "chapter": lambda it, g, fr: k_card(it, g, fr, True),
          "caption": k_caption, "stat": k_stat, "list_item": k_list_item, "bullets": k_bullets,
          "panel": k_panel, "split_labels": k_split_labels}
+import typefx  # noqa: E402  (v5 layered text effects; imports this module back for its helpers)
+KINDS.update(typefx.KINDS)
 FULL_FRAME = {"title", "chapter", "stat", "list_item", "bullets", "panel", "split_labels"}
 
 DEFAULT_POS = {"title": "center", "chapter": "center", "quote": "center", "caption": "bottom", "lower_third": "lower_left",

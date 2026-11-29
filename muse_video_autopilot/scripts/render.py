@@ -17,6 +17,7 @@ import hashlib
 import json
 import random
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -29,8 +30,10 @@ from common import ASSETS_DIR, StepError, load_style, log, main_wrap, need_tool,
 
 FPS = 30
 W, H = 1920, 1080
-ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-r", str(FPS), "-g", "60",
-       "-maxrate", "10M", "-bufsize", "20M"]
+# crf 18: at 21, quality visibly "breathed" frame to frame on slow photo moves (measured: motion
+# unevenness 0.13 at crf 21 against 0.09 at 18 for the same perfectly smooth move); ~1.6x the file size
+ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-r", str(FPS), "-g", "60",
+       "-maxrate", "16M", "-bufsize", "32M"]
 STRONG = {"whip", "zoom_punch", "flash", "glitch", "film_burn"}
 GRAPHIC_LAYOUTS = ("map", "chart", "timeline")   # full-frame motion graphics (motion.py), no footage
 
@@ -117,25 +120,119 @@ def fx_out(t, D, style):
 
 # ---------- text items ----------
 
-def keyword_items(tl, style, captions_on):
+class EffectRotation:
+    """the video's text effects in turn, shuffled, never the same one twice in a row (v5)"""
+
+    def __init__(self, effects, seed):
+        self.fx = [e for e in (effects or []) if e in gfx.KINDS] or ["slide_up"]
+        self.rnd = random.Random(seed)
+        self.last = []
+
+    def next(self):
+        pool = [e for e in self.fx if e not in self.last[-2:]] or self.fx
+        low = min(self.last.count(e) for e in pool)
+        e = self.rnd.choice([e for e in pool if self.last.count(e) == low])   # the least used of the set first
+        self.last.append(e)
+        return e
+
+
+def keyword_items(tl, style, captions_on, seed=0):
     items = []
     kmap = style.get("kind_map", {})
     pos_shift = captions_on
+    rot = EffectRotation(style.get("text_set"), seed)
+
+    def kind_for(tt):
+        k = kmap.get(tt or "keyword", kmap.get("keyword", "pop"))
+        return rot.next() if k == "auto" else k
     for sc in tl["scenes"]:
-        if not sc.get("pop_text") or sc.get("layout") in ("quote", "stat", "list", *GRAPHIC_LAYOUTS):
-            continue   # (a quote, stat or list card already says the scene's point: no second text)
+        texts = []
+        if sc.get("pop_text") and sc.get("layout") not in ("quote", "stat", "list", *GRAPHIC_LAYOUTS):
+            # (a quote, stat or list card already says the scene's point: no second text)
+            texts.append((sc.get("pop_t", sc["start"] + 0.25), sc["pop_text"], sc.get("text_type"), sc.get("emph", ""),
+                          sc.get("pop_sub", "")))
+        for x in sc.get("texts") or []:   # v5: up to 3 more key phrases per scene, each when it is said
+            texts.append((x["t"], x["text"], "keyword", x.get("emph", ""), ""))
+        texts.sort(key=lambda x: x[0])
         lay_end = sc["shots"][0]["end"] if sc.get("layout", "full") != "full" else sc["start"]
-        start = max(sc.get("pop_t", sc["start"] + 0.25), lay_end + 0.15)
-        if start > sc["end"] - 1.2:
-            continue   # the layout card already says it
-        kind = kmap.get(sc.get("text_type") or "keyword", kmap.get("keyword", "pop"))
-        dur = min(style["gfx"].get("show_s", 2.8) + (1.2 if kind == "quote" else 0), max(1.2, sc["end"] - start - 0.1))
-        it = {"kind": kind, "text": sc["pop_text"], "sub": sc.get("pop_sub", ""), "start": start, "dur": dur}
-        eff = (style["gfx"].get("positions", {}).get(kind) or gfx.DEFAULT_POS.get(kind)
-               or style["gfx"].get("position", "lower_left"))          # same rule gfx.render_item uses
-        if pos_shift and eff in ("lower_left", "lower_center", "bottom"):
-            it["position"] = "mid_left" if kind in ("lower_third", "typewriter", "date_stamp") else "upper_center"
-        items.append(it)
+        prev_end = -1.0
+        for t, text, tt, emph, sub in texts:
+            start = max(t, lay_end + 0.15, prev_end + 0.25)
+            if start > sc["end"] - 1.2:
+                continue   # the layout card already says it, or no room left in the scene
+            kind = kind_for(tt)
+            dur = min(style["gfx"].get("show_s", 2.8) + (1.2 if kind == "quote" else 0), max(1.2, sc["end"] - start - 0.1))
+            it = {"kind": kind, "text": text, "sub": sub, "start": start, "dur": dur, "emph": emph, "scene": sc["id"],
+                  "scene_end": sc["end"],
+                  "smart": kind in gfx.typefx.KINDS or kind in ("pop", "slide_up", "highlight")}
+            eff = (style["gfx"].get("positions", {}).get(kind) or gfx.DEFAULT_POS.get(kind)
+                   or style["gfx"].get("position", "lower_left"))          # same rule gfx.render_item uses
+            if pos_shift and eff in ("lower_left", "lower_center", "bottom"):
+                it["position"] = "mid_left" if kind in ("lower_third", "typewriter", "date_stamp") else "upper_center"
+            items.append(it)
+            prev_end = start + dur
+    return items
+
+
+# ---------- where text goes: the quieter part of the picture (v5) ----------
+# Found in V0006: almost every text sat lower-left, over faces and busy detail alike. Each key-word text
+# now looks at its shot's frame and takes the calmest of the allowed spots, avoiding the spot just used.
+SPOTS = {"lower_left": (0.05, 0.60, 0.52, 0.88), "lower_right": (0.48, 0.60, 0.95, 0.88),
+         "mid_left": (0.05, 0.42, 0.52, 0.72), "mid_right": (0.48, 0.42, 0.95, 0.72),
+         "upper_left": (0.05, 0.10, 0.52, 0.38), "upper_right": (0.48, 0.10, 0.95, 0.38),
+         "lower_center": (0.25, 0.62, 0.75, 0.88)}
+
+
+def _frame_gray(path, t, is_img):
+    """a 192x108 grey frame (PIL "L") of the media at t seconds (None if it can't be read). Pillow only:
+    numpy is not installed on every Muse computer."""
+    try:
+        from PIL import Image
+        if is_img:
+            return Image.open(path).convert("L").resize((192, 108))
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(0.0, t):.2f}", "-i", str(path), "-frames:v", "1",
+                              "-vf", "scale=192:108:force_original_aspect_ratio=increase,crop=192:108,format=gray",
+                              "-f", "rawvideo", "-"], capture_output=True, timeout=60).stdout
+        if len(raw) < 192 * 108:
+            return None
+        return Image.frombytes("L", (192, 108), raw[:192 * 108])
+    except Exception:
+        return None
+
+
+def place_text(items, shots, media, job, style, captions_on, cache):
+    from PIL import ImageFilter, ImageStat
+    default = style["gfx"].get("positions", {}).get("slide_up") or style["gfx"].get("position", "lower_left")
+    allowed = [k for k in SPOTS if not (captions_on and k.startswith("lower"))]
+    prev, recent = None, []
+    for it in items:
+        if not it.get("smart"):
+            continue
+        key = f"{it['scene']}:{it['start']:.2f}:{it['text']}"
+        if key in cache:
+            it["position"] = prev = cache[key]
+            continue
+        mid = it["start"] + min(1.0, it["dur"] / 2)
+        sh = next((x for x in shots if x["t0"] <= mid < x["t1"]), None)
+        g = None
+        if sh and sh["sid"] in media and sh["layout"] == "full":
+            f = job / "media" / media[sh["sid"]]["file"]
+            is_img = f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
+            g = _frame_gray(f, mid - sh["t0"] + 0.5, is_img)
+        if g is None:
+            continue
+        busy = g.filter(ImageFilter.FIND_EDGES)
+        best, best_s = None, None
+        for name in allowed:
+            x0, y0, x1, y1 = SPOTS[name]
+            box = (int(x0 * 192), int(y0 * 108), int(x1 * 192), int(y1 * 108))
+            st_ = ImageStat.Stat(g.crop(box))
+            score = ImageStat.Stat(busy.crop(box)).mean[0] + 0.15 * st_.stddev[0] + 0.35 * max(0.0, st_.mean[0] - 150)
+            score *= (1.18 if name == prev else 1.0) * (1 + 0.1 * recent[-4:].count(name)) * (0.95 if name == default else 1.0)
+            if best_s is None or score < best_s:
+                best, best_s = name, score
+        it["position"] = cache[key] = prev = best
+        recent.append(best)
     return items
 
 
@@ -237,18 +334,34 @@ def word_times(job, tl):
 def caption_items(words, style, mode):
     cp = dict(style["gfx"].get("caption", {}))
     maxw = cp.get("max_words", 6)
-    pages, cur = [], []
-    for k, (w, t0, t1) in enumerate(words):
-        gap = t0 - cur[-1][2] if cur else 0
-        if cur and (len(cur) >= maxw or gap > 0.6):
-            pages.append(cur)
+    # sentences first (a page never runs from the end of one sentence into the next: found in V0009,
+    # "problems. He would not discuss the"), then each sentence cut into even pages of <= maxw words,
+    # breaking after a comma when one is near, and at pauses
+    sents, cur = [], []
+    for w, t0, t1 in words:
+        if cur and t0 - cur[-1][2] > 0.6:
+            sents.append(cur)
             cur = []
         cur.append((w, t0, t1))
-        if re.search(r"[.!?]$", w) and len(cur) >= 2:
-            pages.append(cur)
+        if re.search(r"[.!?][\"'”’)]*$", w):
+            sents.append(cur)
             cur = []
     if cur:
-        pages.append(cur)
+        sents.append(cur)
+    pages = []
+    for sn in sents:
+        n = -(-len(sn) // maxw)
+        size = -(-len(sn) // n)
+        i = 0
+        while i < len(sn):
+            j = min(len(sn), i + size)
+            if j < len(sn):   # prefer to end the page right after a comma within one word of the even split
+                for k in (j, j - 1, j + 1):
+                    if i < k < len(sn) and k - i <= maxw and re.search(r"[,;:][\"'”’)]*$", sn[k - 1][0]):
+                        j = k
+                        break
+            pages.append(sn[i:j])
+            i = j
     items = []
     for i, pg in enumerate(pages):
         start = max(0.0, pg[0][1] - 0.06)
@@ -366,15 +479,46 @@ def mix_audio(job, style, music, sfx_wav, music_db=None):
 # ---------- one shot ----------
 
 def video_input(src, info, D):
-    """input args + a speed filter: a clip shorter than the shot is slowed (up to 2x) and then
-    held, never looped (found live: loops read as the same footage twice)."""
+    """input args + the clip's timing filters, ending at {FPS} fps.
+    A clip shorter than the shot is slowed (up to 2x) and then held, never looped (found live: loops read
+    as the same footage twice). Frame rate: a 25 / 24 / 50 fps clip (most stock) or a slowed one, made 30
+    with `fps`, repeats a frame every few frames: a visible stutter (measured on V0006: every 6th frame
+    identical on 25 fps clips). `framerate` blends neighbouring frames instead, so motion stays even."""
     start = 0.5 if info["duration"] > D + 1.5 else 0
     avail = max(0.1, info["duration"] - start)
-    slow = ""
-    if avail < D:
-        f = min(D / avail, 2.0)
-        slow = f",setpts={f:.4f}*PTS,tpad=stop_mode=clone:stop_duration={D:.3f}"
-    return ["-ss", str(start), "-i", str(src)], slow
+    f = min(D / avail, 2.0) if avail < D else 1.0
+    src_fps = info.get("fps") or FPS
+    eff = src_fps / f
+    clean = any(abs(eff - FPS * m) < 0.05 * FPS for m in (1, 2))   # 30 or 60: whole frames line up
+    chain = f"setpts={f:.4f}*PTS," if f > 1 else ""
+    chain += f"fps={FPS}" if clean else f"framerate=fps={FPS}"
+    if f > 1:
+        chain += f",tpad=stop_mode=clone:stop_duration={D:.3f}"
+    return ["-ss", str(start), "-i", str(src)], chain
+
+
+KB_W, KB_H = W, H   # photo moves run at the final size: Muse has ~1.5 CPUs, where cubic at 2112 px cost 6x
+                    # zoompan per shot; linear at 1080p costs ~2x and is just as smooth (measured 0.03)
+
+
+def still_frames(N):
+    """a single decoded image repeated N frames in memory (an input '-loop 1' decodes the JPEG again for
+    every frame: found to triple the time of a photo shot)"""
+    return f"loop=loop={N + 4}:size=1:start=0,setpts=N/{FPS}/TB,"
+
+
+def kenburns(z, cx="0.5", cy="0.5"):
+    """a camera move on a still, as filters: z = zoom (>= 1), cx / cy = the window centre (0-1), all
+    expressions of `on` (the frame number). Built on `perspective`, which samples at fractional pixel
+    positions every frame. (zoompan moves in whole pixels: measured on a slow 7% push-in, frame-to-frame
+    motion was 0.45 uneven at our old 1.5x canvas and still 0.22 at 4x; perspective gives 0.03, the same
+    as exact sub-pixel resampling, for about twice zoompan's time on one CPU.)"""
+    hx, hy = f"0.5/({z})", f"0.5/({z})"
+    X0, X1 = f"W*(({cx})-{hx})", f"W*(({cx})+{hx})"
+    Y0, Y1 = f"H*(({cy})-{hy})", f"H*(({cy})+{hy})"
+    return (f"scale={KB_W}:{KB_H}:force_original_aspect_ratio=increase,crop={KB_W}:{KB_H},setsar=1,"
+            f"perspective=x0='{X0}':y0='{Y0}':x1='{X1}':y1='{Y0}':x2='{X0}':y2='{Y1}':x3='{X1}':y3='{Y1}'"
+            f":interpolation=linear:eval=frame,setsar=1")
 
 
 def layout_graph(s, layout, srcs, style, tin, tout):
@@ -384,13 +528,12 @@ def layout_graph(s, layout, srcs, style, tin, tout):
     inputs, labels = [], []
     for idx, (src, info) in enumerate(srcs):
         if info["is_image"]:
-            inputs += ["-loop", "1", "-framerate", str(FPS), "-t", f"{D + 0.2:.3f}", "-i", str(src)]
-            ch = f"[{idx}:v]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1,fps={FPS}"
-            ch += f",zoompan=z='1+0.05*on/{N}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{H}:fps={FPS}"
+            inputs += ["-i", str(src)]
+            ch = f"[{idx}:v]" + still_frames(N) + kenburns(f"(1+0.05*on/{N})")
         else:
             inp, slow = video_input(src, info, D)
             inputs += inp
-            ch = f"[{idx}:v]fps={FPS}{slow},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1"
+            ch = f"[{idx}:v]{slow},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1"
         labels.append(ch)
     look = ",".join(look_filters(style))
     acc = style["gfx"].get("accent", "#FFFFFF").lstrip("#")
@@ -516,44 +659,49 @@ def shot_graph(s, src, info, style, tin, tout, overlays, srcs=None):
         z = mo.get("zoom", 0.06)
         k = s["k"] % 5
         P = "*(1+0.16*pow(max(0,1-on/9),2))" if punch else ""
+        u = f"(on/{N})"
+        m = 0.5 / (1 + z)            # half the window, as a fraction of the picture, at the pans' zoom
+        cx, cy = "0.5", "0.5"
         if k in (0, 3):      # push in
-            zx, xx, yy = f"(1+{z}*on/{N}){P}", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
+            zx = f"(1+{z}*{u}){P}"
         elif k == 1:         # pull out
-            zx, xx, yy = f"({1 + z}-{z}*on/{N}){P}", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
+            zx = f"({1 + z}-{z}*{u}){P}"
         elif k == 2 and mo.get("pan", True):   # pan left -> right
-            zx, xx, yy = f"({1 + z}){P}", f"(iw-iw/zoom)*on/{N}", "ih/2-(ih/zoom/2)"
+            zx, cx = f"({1 + z}){P}", f"({m}+{1 - 2 * m}*{u})"
         elif mo.get("pan", True):              # pan right -> left, slight rise
-            zx, xx, yy = f"({1 + z}){P}", f"(iw-iw/zoom)*(1-on/{N})", f"(ih-ih/zoom)*(0.6-0.2*on/{N})"
+            zx, cx, cy = f"({1 + z}){P}", f"({1 - m}-{1 - 2 * m}*{u})", f"(0.5+{0.5 - m}*(0.2-0.4*{u}))"
         else:
-            zx, xx, yy = f"(1+{z}*on/{N}){P}", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
-        base = f"[0:v]zoompan=z='{zx}':x='{xx}':y='{yy}':d={N}:s={W}x{H}:fps={FPS},setsar=1"
-        inp = ["-i", str(src)]
+            zx = f"(1+{z}*{u}){P}"
         if s.get("treatment") == "lighttable":   # (baked still) a slow push in on the print, no pan
-            base = (f"[0:v]zoompan=z='(1+0.05*on/{N}){P}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={N}:s={W}x{H}"
-                    f":fps={FPS},setsar=1")
+            zx, cx, cy = f"(1+0.05*{u}){P}", "0.5", "0.5"
+        inp = ["-i", str(src)]
+        base = "[0:v]" + still_frames(N) + kenburns(zx, cx, cy)
         base += "".join("," + f for f in treatment_filters(s.get("treatment")))
     else:
         inp, slow = video_input(src, info, D)
         ar = info["width"] / max(1, info["height"])
         if ar < 1.5:   # vertical / square clip: blurred fill behind it
-            base = (f"[0:v]fps={FPS}{slow},split=2[va][vb];[va]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
+            base = (f"[0:v]{slow},split=2[va][vb];[va]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},"
                     f"gblur=sigma=30,eq=brightness=-0.12[vbg];[vb]scale=-2:{H}[vfg];[vbg][vfg]overlay=(W-w)/2:0,setsar=1")
         elif s.get("treatment") == "drift" and not punch:   # slow drift across a slightly larger frame
             dx = 1 if (s["k"] // 3) % 2 == 0 else -1
-            base = (f"[0:v]fps={FPS}{slow},scale={int(W * 1.08)}:{int(H * 1.08)}:force_original_aspect_ratio=increase,"
+            base = (f"[0:v]{slow},scale={int(W * 1.08)}:{int(H * 1.08)}:force_original_aspect_ratio=increase,"
                     f"crop={W}:{H}:x='(iw-ow)*({0.5 - 0.5 * dx}+{dx}*t/{D:.3f})':y='(ih-oh)/2',setsar=1")
         else:
-            base = f"[0:v]fps={FPS}{slow},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1"
+            base = f"[0:v]{slow},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1"
         if punch:
-            base += (f",zoompan=z='1+0.16*pow(max(0,1-in/9),2)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
-                     f":d=1:s={W}x{H}:fps={FPS}")
+            base += "," + kenburns("(1+0.16*pow(max(0,1-on/9),2))")
         if s.get("treatment") == "tilt_shift":   # miniature look for aerials: soft top and bottom, punchier colour
             base += (f",split=3[tA][tB][tC];[tB]scale={W // 2}:{H // 2},gblur=sigma=2.5,scale={W}:{H}[tBb];"
                      f"[tC]scale={W // 2}:{H // 2},gblur=sigma=6,scale={W}:{H}[tCb];"
                      f"[tA]crop={W}:{int(H * 0.3)}:0:{int(H * 0.35)}[tAm];[tBb]crop={W}:{int(H * 0.52)}:0:{int(H * 0.24)}[tBm];"
                      f"[tCb][tBm]overlay=0:{int(H * 0.24)}[tCB];[tCB][tAm]overlay=0:{int(H * 0.35)},eq=saturation=1.28:contrast=1.05")
         base += "".join("," + f for f in treatment_filters(s.get("treatment")))
-    chain = [base] + look_filters(style) + fx_in(tin, style) + fx_out(tout, D, style)
+    lift = []
+    if s.get("luma") is not None and s["luma"] < 48:   # a dark clip: lift the shadows so it reads (V0009: 17% of
+        g_ = 1.45 if s["luma"] < 32 else 1.25          # the video under 40/255), never past what the clip holds
+        lift = [f"eq=gamma={g_}:brightness=0.02:contrast=1.04"]
+    chain = [base] + lift + look_filters(style) + fx_in(tin, style) + fx_out(tout, D, style)
     fc = [",".join(chain) + "[b0]"]
     cur = "b0"
     for i, (lst, x, y, off, is_leak) in enumerate(overlays, 1):
@@ -611,6 +759,7 @@ def main(a):
         entry = media.get(s["sid"], {})
         is_img = str(entry.get("file", "")).lower().endswith((".jpg", ".jpeg", ".png", ".webp"))
         s["treatment"] = pick_treatment(sc, sh, entry, is_img, style, seed * 131 + s["k"], prev_t)
+        s["luma"] = entry.get("luma")
         prev_t = s["treatment"]
     trans = pick_transitions(shots, style, seed)
     for i, s in enumerate(shots):   # strong transitions into / out of a held card distract: soften them
@@ -623,9 +772,10 @@ def main(a):
     lay_items = layout_items(tl) if captions != "none" else []
     items = []
     if captions != "none":
-        scene_end = {round(sc["start"] + 0.25, 3): sc["end"] for sc in tl["scenes"]}
-        for it in keyword_items(tl, style, captions in ("kinetic", "full")):
-            end_scene = scene_end.get(round(it["start"], 3), it["start"] + it["dur"])
+        for it in keyword_items(tl, style, captions in ("kinetic", "full"), seed):
+            # (found in v5 testing: the end was looked up by "scene start + 0.25", so a text that began
+            # earlier, e.g. under the title card, got a negative length and was silently dropped)
+            end_scene = it.pop("scene_end")
             for c in cards + lay_items:
                 if it["start"] < c["start"] + c["dur"] and it["start"] + it["dur"] > c["start"]:
                     it["start"] = c["start"] + c["dur"] + 0.15
@@ -643,6 +793,10 @@ def main(a):
                 # keep the card's full time when the shot allows (found in testing: it was shortened to nothing)
                 cap = {"stat": 4.5, "list_item": 4.5}.get(li["kind"], 99)
                 li["dur"] = min(cap, end - li["start"]) if shot_end is None else end - li["start"]
+    pcache_p = rdir / "text_positions.json"
+    pcache = read_json(pcache_p, default={})
+    place_text(items, shots, media, job, style, captions in ("kinetic", "full"), pcache)
+    write_json(pcache_p, pcache)
     items += [li for li in lay_items if li["dur"] >= 1.5]
     items += cards
     if captions in ("kinetic", "full"):   # captions pause while a full-screen card is on screen
@@ -783,7 +937,14 @@ def main(a):
     return {"video": str(final), "duration": round(p["duration"], 2), "size_mb": round(final.stat().st_size / 1e6, 1),
             "shots": len(shots), "transitions": counts, "text_items": sum(1 for it in items if it["kind"] != "caption"),
             "layouts": {k: sum(1 for s in shots if s["layout"] == k) for k in sorted({s["layout"] for s in shots})},
-            "motion_fallbacks": MOTION_FALLBACKS,
+            "motion_fallbacks": MOTION_FALLBACKS, "pacing": tl.get("pacing", ""),
+            "text_effects": {k: sum(1 for it in items if it["kind"] == k) for k in sorted({it["kind"] for it in items})
+                             if k not in ("caption", "title", "chapter")},
+            "text_positions": {k: sum(1 for it in items if it.get("smart") and it.get("position") == k)
+                               for k in sorted({it.get("position") for it in items if it.get("smart") and it.get("position")})},
+            "text_on_screen": round(len({int(f) for it in items if it["kind"] != "caption"
+                                         for f in range(int(it["start"] * 2), int((it["start"] + it["dur"]) * 2))})
+                                    / max(1, p["duration"] * 2), 2),
             "treatments": {k: sum(1 for s in shots if s.get("treatment") == k) for k in sorted({s.get("treatment") or "-" for s in shots}) if k != "-"},
             "recipe": {k: v for k, v in (style.get("recipe") or {}).items() if k != "seed"},
             "caption_pages": sum(1 for it in items if it["kind"] == "caption"), "sfx_events": n_ev,

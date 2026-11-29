@@ -18,7 +18,9 @@
 Sources (free to use in monetised videos when credited as recorded):
   pexels      Pexels videos + photos      (key: custom.pexels)
   pixabay     Pixabay videos + photos     (key: custom.pixabay)
-  wikimedia   Wikimedia Commons           public domain / CC0 / CC BY / CC BY-SA only
+  wikimedia   Wikimedia Commons photos and videos (720p/1080p): public domain / CC0 / CC BY only
+  openverse   Openverse (by WordPress): openly licensed images from Flickr, museums and more: CC0 / PDM / CC BY
+              (CC BY-SA is never used anywhere: it would make the whole video share-alike)
   archive     Internet Archive            public-domain-marked films, title must match the query
   nasa        NASA Image and Video Library (public domain; NASA is not endorsing the video)
   own         the user's own or licensed clips (the row's Footage Links), cut into pieces by --mode own
@@ -52,7 +54,9 @@ from common import ASSETS_DIR, StepError, download, http, load_style, log, main_
 
 MIN_W = 1280
 GRAPHIC_LAYOUTS = ("map", "chart", "timeline")   # (as in plan.py) drawn by motion.py, no footage
-ALLOWED_WIKI = re.compile(r"^(public domain|pd\b|pd-|cc0|cc[ -]by(?:[ -]sa)?[ -]?\d|cc[ -]by(?:[ -]sa)?$)", re.I)
+# public domain, CC0 and CC BY only: CC BY-SA would make the whole video share-alike (CC 4.0 counts
+# media synced into a video as an adaptation), which a monetised video can't be
+ALLOWED_WIKI = re.compile(r"^(public domain|pd\b|pd-|cc0|cc[ -]by[ -]?\d|cc[ -]by$)", re.I)
 CACHE = {}
 DISABLED = {}          # source -> time it may be used again (after a rate limit)
 SK = {"tries": 2, "fail_fast_429": True}
@@ -123,7 +127,7 @@ def s_pixabay(q, want_video):
 
 def s_wikimedia(q, want_video):
     if want_video:
-        return []   # stills only
+        return s_wikimedia_video(q)
     d = http("https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode({
         "action": "query", "format": "json", "generator": "search", "gsrsearch": q + " filetype:bitmap",
         "gsrnamespace": 6, "gsrlimit": 20, "prop": "imageinfo",
@@ -144,6 +148,59 @@ def s_wikimedia(q, want_video):
                     "page": ii.get("descriptionurl"), "author": author or "Wikimedia Commons", "license": lic,
                     "w": ii.get("thumbwidth") or ii["width"], "h": ii.get("thumbheight") or ii["height"], "dur": 0,
                     "title": p.get("title", "")})
+    return res
+
+
+def s_wikimedia_video(q):
+    """Commons video (webm, transcoded by Wikimedia to 720p/1080p), licence-filtered like the photos"""
+    d = http("https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode({
+        "action": "query", "format": "json", "generator": "search", "gsrsearch": q + " filetype:video",
+        "gsrnamespace": 6, "gsrlimit": 15, "prop": "videoinfo",
+        "viprop": "url|size|mime|extmetadata|derivatives", "viurlwidth": 500}), "fetch", **SK)
+    res = []
+    for p in (d.get("query") or {}).get("pages", {}).values():
+        v = (p.get("videoinfo") or [{}])[0]
+        md = v.get("extmetadata") or {}
+        lic = re.sub("<[^>]+>", "", (md.get("LicenseShortName") or {}).get("value", "")).strip()
+        if not ALLOWED_WIKI.match(lic) or v.get("width", 0) < v.get("height", 1) * 1.2:
+            continue
+        derivs = [x for x in v.get("derivatives", []) if str(x.get("type", "")).startswith("video/webm")
+                  and MIN_W <= int(x.get("width") or 0) <= 2560 and x.get("src")]
+        if not derivs:
+            continue
+        dv = min(derivs, key=lambda x: abs(int(x["width"]) - 1920))
+        author = re.sub("<[^>]+>", "", (md.get("Artist") or {}).get("value", "")).strip()[:80]
+        res.append({"id": f"wikiv-{p['pageid']}", "kind": "video", "url": dv["src"], "thumb": v.get("thumburl"),
+                    "page": v.get("descriptionurl"), "author": author or "Wikimedia Commons", "license": lic,
+                    "w": int(dv["width"]), "h": int(dv.get("height") or 0), "dur": float(v.get("duration") or 0),
+                    "title": p.get("title", "")})
+    return res
+
+
+OPENVERSE_LIC = {"cc0": "CC0", "pdm": "Public Domain Mark", "by": "CC BY"}
+
+
+def s_openverse(q, want_video):
+    """Openverse (by WordPress): openly licensed images from Flickr, museums, Wikimedia and more, with the
+    licence of each. Only CC0, the Public Domain Mark and CC BY are asked for (see ALLOWED_WIKI)."""
+    if want_video:
+        return []
+    d = http("https://api.openverse.org/v1/images/?" + urllib.parse.urlencode({
+        "q": q, "license": "cc0,pdm,by", "aspect_ratio": "wide", "page_size": 20, "mature": "false",
+        # only sources whose files come from hosts approved at setup (netcheck.py): a scheduled run
+        # can't stop to ask for a new website
+        "source": "flickr,wikimedia"}), "fetch", **SK)
+    res = []
+    for r in d.get("results", []):
+        lic = OPENVERSE_LIC.get(str(r.get("license", "")).lower())
+        if not lic or int(r.get("width") or 0) < 1000 or not r.get("url"):
+            continue
+        if lic == "CC BY" and r.get("license_version"):
+            lic += " " + str(r["license_version"])
+        res.append({"id": f"ov-{r['id']}", "kind": "image", "url": r["url"], "thumb": r.get("thumbnail") or r["url"],
+                    "page": r.get("foreign_landing_url") or r.get("detail_url", ""), "author": (r.get("creator") or "")[:80],
+                    "license": lic, "w": int(r.get("width") or 0), "h": int(r.get("height") or 0), "dur": 0,
+                    "title": r.get("title") or ""})
     return res
 
 
@@ -203,7 +260,8 @@ def s_nasa(q, want_video):
     return res
 
 
-SOURCES = {"pexels": s_pexels, "pixabay": s_pixabay, "wikimedia": s_wikimedia, "archive": s_archive, "nasa": s_nasa}
+SOURCES = {"pexels": s_pexels, "pixabay": s_pixabay, "wikimedia": s_wikimedia, "openverse": s_openverse,
+           "archive": s_archive, "nasa": s_nasa}
 
 
 def search(src, q, want_video):
@@ -276,6 +334,7 @@ def get_asset(c, dest_base, dur):
         lum = brightness(p, info)
         if lum is not None and lum < 16:   # (found live: a fully black clip and a black night-train clip)
             raise StepError("fetch", f"too dark to read (brightness {lum:.0f}/255)")
+        c["_luma"] = round(lum) if lum is not None else None
         return p
     except StepError as e:
         log(f"  rejected {c['id']}: {e.msg}")
@@ -316,6 +375,35 @@ def existing(media_dir, shot_id):
 
 # ---------- shared setup ----------
 
+# ---------- clips used by other videos (the channel's ledger) ----------
+# Found in V0009: the same Broadway street-sign clip and the same New York street clip as V0006, two
+# videos on related topics searching similar words. Across a channel that reads as reused footage. Every
+# finished fetch records its clip ids in <work>/used_clips.json; other videos skip them for LEDGER_DAYS.
+LEDGER_DAYS = 120
+
+
+def ledger_path(job):
+    return Path(job).resolve().parent.parent / "used_clips.json"
+
+
+def ledger_ids(job):
+    """clip ids other videos used in the last LEDGER_DAYS days"""
+    led = read_json(ledger_path(job), default={})
+    now, me = time.time(), Path(job).resolve().name
+    return {cid for cid, v in led.items() if v.get("job") != me and now - float(v.get("t", 0)) < LEDGER_DAYS * 86400}
+
+
+def ledger_record(job, manifest):
+    led = read_json(ledger_path(job), default={})
+    me, now = Path(job).resolve().name, time.time()
+    for v in manifest["shots"].values():
+        cid = v.get("id")
+        if cid and not str(cid).startswith(("ai33-", "own", "test-")) and not v.get("filled_from"):
+            led[cid] = {"job": me, "t": now}
+    cut = now - 400 * 86400   # keep the file small
+    write_json(ledger_path(job), {k: v for k, v in led.items() if float(v.get("t", 0)) > cut})
+
+
 def setup(a):
     job = Path(a.job)
     style = load_style(a.style, a.job)
@@ -325,13 +413,13 @@ def setup(a):
         want = [x.strip() for x in a.sources.split(",") if x.strip()]
         bad = [x for x in want if x not in SOURCES and x not in ("own", "ai33_image", "muse_image", "muse_video")]
         if bad:
-            raise StepError("fetch", f"unknown source(s) {bad}: use pexels, pixabay, wikimedia, archive, nasa, own", retry=False)
+            raise StepError("fetch", f"unknown source(s) {bad}: use pexels, pixabay, wikimedia, openverse, archive, nasa, own", retry=False)
         order = [x for x in want if x in SOURCES]
     if a.visuals == "stock":
         order = [s for s in order if s in ("pexels", "pixabay")]
     elif a.visuals == "archive":
-        order = [s for s in order if s in ("wikimedia", "archive", "nasa")]
-    have_any = [s for s in order if s in ("wikimedia", "archive", "nasa") or creds.available(f"custom.{s}")]
+        order = [s for s in order if s in ("wikimedia", "openverse", "archive", "nasa")]
+    have_any = [s for s in order if s in ("wikimedia", "openverse", "archive", "nasa") or creds.available(f"custom.{s}")]
     if not have_any and a.visuals not in ("ai33_image", "muse_image", "muse_video") and not (job / "own.json").exists():
         raise StepError("fetch", "no footage source available: add Pexels/Pixabay keys or use visuals=archive", retry=False)
     shots = []
@@ -426,7 +514,7 @@ def mode_candidates(a):
     (cdir / "thumbs").mkdir(parents=True, exist_ok=True)
     requery = read_json(job / a.requery) if a.requery else None
     table = read_json(job / "candidates.json", default={}) if requery is not None else {}
-    used, rows, recent = set(), [], []
+    used, rows, recent = ledger_ids(job), [], []   # never offer what another video already used
     for sh in shots:
         if sh["mode"] in ("muse_image", "muse_video", "ai33_image") or sh["layout"] in GRAPHIC_LAYOUTS:
             continue
@@ -620,6 +708,7 @@ def mode_fetch(a):
     # a shot being fetched again (its file was deleted) no longer holds its old clip
     # (found live: the stale entry made fetch refuse that clip for its own shot)
     used = {v["id"] for k, v in manifest["shots"].items() if v.get("id") and existing(media_dir, k)}
+    used |= ledger_ids(job)   # clips other videos of this channel used (a pick of one falls back to its backup)
     picks, table = {}, {}
     own = {o["oid"]: o for o in read_json(job / "own.json", default=[])}
     if a.mode == "fetch" and (job / (a.picks or "picks.json")).exists():
@@ -732,7 +821,7 @@ def mode_fetch(a):
         manifest["shots"][sid] = {"file": got.name, "source": c["id"].split("-")[0], "id": c["id"], "page": c.get("page", ""),
                                   "author": c.get("author", ""), "license": c.get("license", ""),
                                   "score": p.get("score") if p.get("pick") == c.get("cid") else None,
-                                  "auto": sid in auto_filled}
+                                  "auto": sid in auto_filled, "luma": c.get("_luma")}
         write_json(job / "media.json", manifest)
         log(f"{sid}: {c['id']}")
 
@@ -751,6 +840,7 @@ def mode_fetch(a):
         failed = [f for f in failed if f["shot"] not in manifest["shots"]]
 
     write_json(job / "media.json", manifest)
+    ledger_record(job, manifest)
     ids = [v.get("id") for k, v in manifest["shots"].items() if v.get("id") and not v.get("filled_from")]
     dupes = sorted({i for i in ids if ids.count(i) > 1})
     if dupes:

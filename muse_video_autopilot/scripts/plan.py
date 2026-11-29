@@ -30,7 +30,16 @@ LAYOUTS = {"full": None, "frame": 5.5, "split": 5.5, "stat": 4.5, "list": 4.5, "
 GRAPHIC_LAYOUTS = ("map", "chart", "timeline")   # full-frame graphics: no footage needed
 CARD_KEYS = {"stat": ("value", "label"), "list": ("n", "title"), "bullets": ("points",), "quote": ("text",),
              "frame": (), "split": (), "full": (), "map": (), "chart": ("title", "items", "source"), "timeline": ("events",)}
-MAX_PLAIN_S = 28.0   # longest stretch with no text, card or layout (found live: 34 text items in 16 min felt empty)
+MAX_PLAIN_S = 20.0   # longest stretch with no text, card or layout (found live: 34 text items in 16 min felt empty;
+                     # V0006 had 30-60 s gaps, text on screen only ~25% of the time)
+# pacing (v5): how long a shot stays. Measured on V0006: shots were split evenly at <= 5.5 s, cut mid-phrase,
+# and layout holds ran 9-16 s, so 19 of 119 shots ran over 8 s (30% of the video) with a flat rhythm.
+# Now: a target length per pacing, lengths varied shot to shot, cuts on word / phrase boundaries,
+# plain footage capped, and montage scenes cut fast.
+PACING = {"calm": {"target": 5.0, "max_plain": 6.5, "min": 2.4, "montage": 1.7},
+          "medium": {"target": 4.0, "max_plain": 5.5, "min": 2.0, "montage": 1.4},
+          "punchy": {"target": 3.0, "max_plain": 4.5, "min": 1.5, "montage": 1.1}}
+RHYTHM = (0.72, 0.85, 1.0, 1.0, 1.15, 1.3)   # shot-to-shot variation around the target
 BAD_PATTERNS = [
     (r"^\s{0,3}#{1,6}\s", "markdown heading"),
     (r"\*\*|__", "markdown bold"),
@@ -117,6 +126,57 @@ def parse_json_words(path):
     return cues
 
 
+def tokens_with_breaks(text):
+    """per word of the scene: how strong a cut point follows it (2 after . ? !, 1 after , ; : and dashes)"""
+    toks = [t for t in str(text).split() if re.search(r"\w", t)]
+    if len(toks) != len(words(text)):
+        return None
+    return [2 if re.search(r"[.?!][\"'”’)]*$", t) else 1 if re.search(r"[,;:—–][\"'”’)]*$", t) else 0
+            for t in toks]
+
+
+def split_region(a, b, cands, target, max_len, min_len, rnd):
+    """cut times inside [a, b): about one shot per `target` seconds, lengths varied, each cut moved to the
+    nearest word start (preferring a sentence or phrase end), no piece longer than max_len.
+    cands = [(time, strength)] of word starts inside the scene."""
+    span = b - a
+    if span < 2 * min_len:
+        return [a]
+    n = max(1, round(span / target))
+    n = max(n, math.ceil(span / max_len))
+    n = min(n, int(span // min_len))
+    if n <= 1:
+        return [a]
+    wts = [rnd.choice(RHYTHM) for _ in range(n)]
+    tot = sum(wts)
+    cuts, acc = [a], 0.0
+    for k in range(n - 1):
+        acc += wts[k]
+        ideal = a + span * acc / tot
+        lo, hi = cuts[-1] + min_len, b - min_len
+        best, best_score = None, None
+        for t, st in cands:
+            if lo <= t <= hi and abs(t - ideal) <= 0.55 * target:
+                score = abs(t - ideal) - st * 0.3 * target
+                if best_score is None or score < best_score:
+                    best, best_score = t, score
+        if best is None and lo <= hi:
+            best = min(max(ideal, lo), hi)
+        if best is not None and best - cuts[-1] >= min_len and b - best >= min_len:
+            cuts.append(best)
+    # nothing longer than max_len (a long pause, or no word start near the ideal cut)
+    k = 0
+    while k < len(cuts):
+        end = cuts[k + 1] if k + 1 < len(cuts) else b
+        if end - cuts[k] > max_len and end - cuts[k] >= 2 * min_len:
+            mid = (cuts[k] + end) / 2
+            near = [t for t, _ in cands if cuts[k] + min_len <= t <= end - min_len]
+            cuts.insert(k + 1, min(near, key=lambda t: abs(t - mid)) if near else mid)
+            continue
+        k += 1
+    return cuts
+
+
 def time_points(job, total_words, duration):
     """[(word_index, seconds)] anchor points; linear between them."""
     for name, parser in (("transcript.srt", parse_srt), ("transcript.json", parse_json_words)):
@@ -172,8 +232,12 @@ def at(pts, w):
 def timeline(a):
     job = Path(a.job)
     style = load_style(a.style, a.job)
-    pace = style["pace"]
     plan = read_json(job / "plan.json")
+    pacing = (plan.get("pacing") if isinstance(plan, dict) else None) or style.get("recipe", {}).get("pacing") or "medium"
+    if pacing not in PACING:
+        raise StepError("plan_check", f"plan.json pacing must be one of {', '.join(PACING)}", retry=False)
+    P = PACING[pacing]
+    rnd = __import__("random").Random(int(style.get("recipe", {}).get("seed", 7)) * 7 + 3)
     scenes = plan.get("scenes") if isinstance(plan, dict) else None
     if not scenes:
         raise StepError("plan", "plan.json has no scenes", retry=False)
@@ -250,6 +314,20 @@ def timeline(a):
                     problems.append(f"scene {sid}: timeline card.at needs one phrase per event")
             if lay == "quote" and len(str(card.get("text", ""))) > 160:
                 problems.append(f"scene {sid}: quote max 160 chars")
+        if s.get("montage") not in (None, False, True):
+            problems.append(f"scene {sid}: montage must be true or false")
+        ex = s.get("texts")
+        if ex is not None:
+            if not (isinstance(ex, list) and len(ex) <= 3 and all(
+                    isinstance(x, dict) and str(x.get("text", "")).strip() and len(str(x["text"]).split()) <= 6
+                    and len(str(x["text"])) <= 42 and x.get("at") for x in ex)):
+                problems.append(f"scene {sid}: texts must be up to 3 {{text (max 6 words / 42 chars), at, emph?}}")
+            else:
+                for x in ex:
+                    if phrase_index(words(str(s.get("text", ""))), str(x["at"])) is None:
+                        problems.append(f"scene {sid}: texts at '{x['at']}' is not in the scene's text")
+        if s.get("emph") and s.get("pop_text") and phrase_index(words(str(s["pop_text"])), str(s["emph"])) is None:
+            problems.append(f"scene {sid}: emph '{s['emph']}' must be words of its pop_text")
         if s.get("at") and not phrase_index(words(str(s.get("text", ""))), str(s["at"])) is not None:
             problems.append(f"scene {sid}: at '{s['at']}' is not in the scene's text")
         plan_words += words(str(s.get("text", "")))
@@ -288,12 +366,24 @@ def timeline(a):
         if hold and s.get("chapter"):   # a chapter card plays first: the layout's card comes after it
             hold += float(style.get("chapter_dur", 3.0)) + 0.2
 
+        # cut points: every word start in the scene, marked by how strong a break comes before it; a
+        # transcript cue start (a pause in the voice) counts as a sentence end
+        brk = tokens_with_breaks(s["text"]) or [0] * n
+        cue_starts = {round(t, 2) for _, t in pts}
+        cands = []
+        for j in range(1, n):
+            t = at(pts, w - n + j)
+            cands.append((t - 0.04, 2 if round(t, 2) in cue_starts else brk[j - 1]))
+        mont = bool(s.get("montage"))
+        tgt = P["montage"] if mont else P["target"]
+        mx = P["montage"] * 1.6 if mont else P["max_plain"]
+        mn = 0.9 if mont else P["min"]
+
         def split(a, b):
-            k = max(1, math.ceil((b - a) / pace["max_shot_s"])) if b > a else 1
-            return [a + (b - a) * j / k for j in range(k)]
+            return split_region(a, b, cands, tgt, mx, mn, rnd)
         if not hold:
             cuts = split(start, end)
-        elif d > hold + 2.0:   # the rest of the scene continues as normal footage
+        elif d > hold + P["min"]:   # the rest of the scene continues as normal footage
             cuts = [start] + split(start + hold, end)
         else:
             cuts = [start]           # the whole scene is the layout shot
@@ -313,7 +403,11 @@ def timeline(a):
                     "text_type": s.get("text_type") or ("keyword" if s.get("pop_text") else ""),
                     "pop_sub": s.get("pop_sub") or "", "chapter": s.get("chapter") or "",
                     "visual": s.get("visual") or "", "treatment": s.get("treatment") or "", "layout": lay, "card": s.get("card") or {},
-                    "pop_t": round(min(max(pop_t, start), end - 0.8), 3), "shots": shots})
+                    "pop_t": round(min(max(pop_t, start), end - 0.8), 3), "shots": shots,
+                    "emph": s.get("emph") or "", "montage": mont,
+                    "texts": [{"text": x["text"], "emph": x.get("emph", ""),
+                               "t": round(at(pts, w - n + phrase_index(words(s["text"]), str(x["at"]))), 3)}
+                              for x in (s.get("texts") or [])]})
         card = out[-1]["card"]
         if lay in ("bullets", "timeline") and isinstance(card.get("at"), list):   # each point appears when it is said
             sw = words(s["text"])
@@ -330,6 +424,8 @@ def timeline(a):
     for o in out:
         if o["pop_text"] or o["layout"] != "full" or o["chapter"]:
             marks.append(o["pop_t"] if o["layout"] == "full" else o["start"])
+        marks += [x["t"] for x in o["texts"]]
+    marks.sort()
     marks.append(dur)
     gaps = [(marks[k], marks[k + 1]) for k in range(len(marks) - 1) if marks[k + 1] - marks[k] > MAX_PLAIN_S]
     if gaps and dur > 90:
@@ -337,8 +433,18 @@ def timeline(a):
         raise StepError("plan_check", f"{len(gaps)} stretches over {MAX_PLAIN_S:.0f} s with no text, card or layout ({where}): "
                                       f"add pop_text or a layout to a scene in each", retry=False)
     avg = dur / n_shots
-    write_json(job / "timeline.json", {"duration": dur, "timing_source": source, "style": a.style, "scenes": out})
+    lens = [sh["dur"] for o in out for sh in o["shots"]]
+    plain_long = [o["id"] for o in out for sh in o["shots"] if sh["layout"] == "full" and sh["dur"] > P["max_plain"] + 0.3]
+    starts = [sh["start"] for o in out for sh in o["shots"]]
+    per_min = [sum(1 for t in starts if m * 60 <= t < m * 60 + 60) for m in range(int(dur // 60))]
+    write_json(job / "timeline.json", {"duration": dur, "timing_source": source, "style": a.style, "pacing": pacing,
+                                       "scenes": out})
     return {"scenes": len(out), "shots": n_shots, "avg_shot_s": round(avg, 2), "duration": round(dur, 2),
+            "pacing": pacing, "longest_shot_s": round(max(lens), 1),
+            "share_over_6s": round(sum(x for x in lens if x > 6) / dur, 3),
+            "fewest_cuts_in_a_minute": min(per_min) if per_min else None,
+            "montage_scenes": sum(1 for o in out if o["montage"]), "plain_shots_over_cap": plain_long,
+            "text_items": sum(bool(o["pop_text"]) + len(o["texts"]) for o in out),
             "timing_source": source, "coverage": round(cover, 3)}
 
 

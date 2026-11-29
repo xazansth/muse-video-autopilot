@@ -19,7 +19,7 @@
 | Video much shorter than `Minutes` | The voice reads faster than 150 words a minute | `check-script --voice` sizes the script to the pace learned in `$WORK/voice_pace.json`; it improves after each video with that voice |
 | Computer restarted mid-render | Muse's VM was replaced | Run render again with the same flags: finished segments are kept and checked. Anything kept in `/tmp` is gone, so keep helpers in the job folder |
 | Many `null` picks (wrong clips after fetch) | Queries too abstract for stock footage | Round 2 with `--requery` (pipeline.md). The review shows every shot; `AUTO` shots were not ranked |
-| `plan_check: N stretches over 28 s with no text, card or layout` | Too much plain footage in a row | Give a scene in each listed stretch a `pop_text` or a layout (stat, list, frame…) |
+| `plan_check: N stretches over 20 s with no text, card or layout` | Too long with nothing on screen | Give a scene in each listed stretch a `pop_text`, `texts` (extra key phrases with `at`) or a layout (stat, list, frame…) |
 | `plan_check: layout X needs card.Y` | A layout without its card fields | Fill the card as in pipeline.md's layout table |
 | `plan_check: a card.at phrase is not in the scene's text` | A bullet's `at` phrase isn't word-for-word in the scene | Copy the exact words from the scene's text |
 | fetch `repeated_clips` not empty | A clip ended up on two shots (only possible through a neighbour fill) | Give those shots new picks or `shot_queries`, delete their media files, fetch again |

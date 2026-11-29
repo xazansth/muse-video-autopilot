@@ -5,7 +5,7 @@ A skill for [Muse](https://muse.ai) that turns a Google Sheet into finished, pro
 Add a row with a **title**, or a title plus your **script** or your **voice-over**. Twice a day Muse picks up new rows and does the rest:
 1. Researches and writes the script (title-only rows)
 2. Voices it with **AI33** (your voice ID), with a transcript for timing
-3. Plans the edit **scene by scene like a documentary editor**: each scene gets a layout that fits what the narration does, and its own search for each shot. It finds footage from the sources you allow (Pexels, Pixabay, Wikimedia Commons, Internet Archive, NASA, **your own clips**, or AI33 images for gaps), **looks at the candidates and picks the best**, and never uses a clip twice
+3. Plans the edit **scene by scene like a documentary editor**: each scene gets a layout that fits what the narration does, and its own search for each shot. It finds footage from the sources you allow (Pexels, Pixabay, Wikimedia Commons photos and videos, Openverse, Internet Archive, NASA, **your own clips**, or AI33 images for gaps; only public domain, CC0 and CC BY material, never share-alike or non-commercial), **looks at the candidates and picks the best**, and never uses a clip twice
 4. Edits it in your chosen style:
    - scene layouts: full-screen **stats** that count up, **numbered list** cards, **bullet** lists that tick in as they're said, a **framed** picture with a text panel, **split screens** for comparisons, **quote** cards
    - animated text that lands on the exact word being spoken: typed date stamps, lower thirds, counters, highlights
@@ -20,7 +20,9 @@ There are no questions during a run. Every step is checked, failures go into the
 
 ## One style, a new look every video
 There is one style, `documentary`. Every video gets its own **recipe**, picked at random and kept for that video (`recipe.json` in its job folder):
-- a colour palette (8), a font pairing (6), a colour grade (7), a transition mix (5), a texture (3), text animations (4), text placement (3) and a music mood (5): over 300,000 combinations
+- a colour palette (8), a display font (9), a **type pair** for emphasised words and labels (7: editorial serif italic, handwriting, marker, mono and more), a set of 6 **layered text effects** out of 14 (5 sets), a **pacing** (calm, medium, punchy), a colour grade (7), a transition mix (5), a texture (3), text animations (4), text placement (3) and a music mood (5): over 140 million combinations
+- **pacing that moves like an edit, not a slideshow**: shot lengths vary around the pacing's target, cuts land on word and phrase boundaries, plain footage never stays longer than 4.5-6.5 s, and `montage` scenes cut fast through runs of examples
+- **text that is designed, not stamped**: key words come in with layered effects (words rising in turn, a hand-drawn underline or circle, a marker stroke, stacked boxes, outline echoes, a small label over a big word…), the important word set in the accent font and colour, each text placed in the calmest part of its picture
 - a **treatment for every shot**, chosen by what the shot is: plain or drifting video, Ken Burns on photos, a photo print on a **light table**, an **archive print**, **newsreel** film for archive footage, **tilt-shift** for aerials
 
 Muse also picks a **layout per scene** from what the narration says (stat, numbered list, bullets, framed picture, split screen, quote, and three **motion graphics drawn in a headless browser**: an animated **map** that flies in, lights the country, drops pins and draws a route; an animated **chart**; an animated **timeline**), so even two videos with the same recipe cut differently. Muse can set any scene's treatment in its plan, and any recipe entry can be changed in `recipe.json` before the render. The old style names (`history_documentary`, `true_crime_mystery`…) still work: they mean `documentary`, leaning to the matching look.
@@ -56,7 +58,7 @@ To redo a video, set its Status to `REDO`. To skip one, set it to `SKIP`.
 ## Good to know
 - **Render time:** Muse's computer has no GPU. The self-test measures the real speed, and each run only starts videos that fit in its time.
 - **Licences:** footage comes only from free-licence sources and the clips you give it. It never downloads from YouTube (YouTube's terms forbid it, and reposting other channels' clips is what YouTube's reused-content rules demonetise): to use a clip you own, upload it to Drive and put the link in Footage Links. `CREDITS.md` and `description.txt` list the credits for your YouTube description.
-- **Costs:** AI33 credits for voice (and for AI images, music or AI33 sound effects if you choose them). Pexels, Pixabay, Wikimedia, Internet Archive and NASA are free.
+- **Costs:** AI33 credits for voice (and for AI images, music or AI33 sound effects if you choose them). Pexels, Pixabay, Wikimedia, Openverse, Internet Archive and NASA are free.
 
 ## Versions: stable and main
 - **`stable`** is what every Muse install runs on its schedule (`Settings.update_channel` = `stable`, the default). A version reaches `stable` only after it has made a real test video that passed review.

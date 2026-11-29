@@ -4,7 +4,8 @@
 The edit is planned **scene by scene like a documentary editor**: what the viewer sees, what appears on screen and exactly when. Every scene has one **layout** that fits what the narration is doing.
 
 ```json
-{"scenes": [
+{"pacing": "medium",
+ "scenes": [
   {"id": 1,
    "text": "In the winter of 2024, a magnitude 7.5 earthquake cut power to tens of thousands of homes on the Noto Peninsula.",
    "queries": ["Noto Peninsula earthquake damage", "Japan winter power outage"],
@@ -23,7 +24,9 @@ The edit is planned **scene by scene like a documentary editor**: what the viewe
 - `id`: 1, 2, 3 … in order.
 - `text`: the script's own words, split into scenes **in order, nothing skipped, nothing reworded** (97% coverage in order is required). Usually 1-2 sentences, at least 1.2 s of speech.
 - `queries`: 1-4 search phrases, the most specific first, each 2-5 words naming **something that can be filmed** (a place, object, person, action, era). Include the country or place whenever the line is about one ("Japanese kerosene heater", not "kerosene heater"). Bad: "the secret", "importance", "survival". Follow the style's `planner_hint`.
-- `shot_queries` (strongly recommended for scenes over 6 s): one query **per shot**, each showing a **different** thing (the object, then hands using it, then the room around it). Every shot searches its own query first, so neighbouring shots never get the same clips. A scene of `d` seconds has about `d / max_shot_s` shots (a layout scene: the layout shot, then the rest).
+- `pacing` (top level, optional): `calm`, `medium` or `punchy`. It sets how long shots stay (calm about 4 s, medium about 3.5 s, punchy about 2.7 s; plain footage never longer than 6.5 / 5.5 / 4.5 s). Left out, the video's recipe picks one at random. Set it from the topic when it matters: reflective, spiritual or emotional → `calm`; history, science, explainers → `medium`; countdowns, fast facts, high-energy → `punchy`.
+- `shot_queries` (strongly recommended for scenes over 5 s): one query **per shot**, each showing a **different** thing (the object, then hands using it, then the room around it). Every shot searches its own query first, so neighbouring shots never get the same clips. A scene of `d` seconds has about `d / 3.5` shots at medium pacing (a layout scene: the layout shot, then the rest). Cuts land on word starts, preferring the end of a sentence or phrase, and shot lengths vary on purpose.
+- `montage` (optional, true): the scene is cut fast (about 1.1-1.7 s a shot): for a list of examples, a run of everyday moments, an emotional peak. Give it `shot_queries` with one different picture per shot (6-10). About 1 montage per 1-2 minutes; never two in a row.
 - `layout`: how the scene is shown. Pick the one that fits what the line **does**:
 
   | layout | use it when the line… | `card` |
@@ -41,20 +44,25 @@ The edit is planned **scene by scene like a documentary editor**: what the viewe
 
   The layout holds for its first few seconds (stat 4.5 s, list 4.5, frame 5.5, split 5.5, quote: reading time, bullets: until the last point has been said + 2.5 s); a longer scene then continues with normal shots. Cards read once and leave: a card that sits for 8 s feels slow (found live).
 - `pop_text` + `text_type`: a short on-screen word for a `full` scene (`year`, `date`, `place`, `name` + `pop_sub` role, `number`, `keyword`, `fact`, `quote`). At most 6 words / 42 characters.
+- `emph` (recommended with pop_text): the 1-2 words of pop_text that carry the meaning (`"pop_text": "The state is simpler", "emph": "simpler"`). The text effects set them apart: another font and colour, a hand-drawn underline or circle, a marker stroke, a box. Left out, the longest non-filler word is used.
+- `texts` (optional): up to 3 more key phrases in the same scene, each `{text, at, emph}` (text ≤ 6 words, `at` = the words where it appears, copied from the scene's text). Use them in longer scenes so a key idea is on screen when it is said, roughly one text every 10-20 seconds across the video. Key words and facts rotate through the video's 6 text effects by themselves (`text_set` in recipe.json); never write effect names in the plan.
 - `at`: the exact words in the scene's text where the text or card should land (the moment they are spoken). If left out, the pop_text or card words are looked for in the text; else the scene start.
 - `chapter`: a chapter title (≤40 chars) on the first scene of a new part; videos over 6 min, every 3-5 min. Not on scene 1.
 - `treatment` (optional): the look of the scene's full-frame shots. Photos: `kenburns`, `lighttable` (a print on a desk: objects, documents, portraits), `archive_print` (sepia print: the past). Video: `plain`, `drift`, `tilt_shift` (aerials, cities from above), `newsreel` (black-and-white film: the past). Left empty, the renderer picks one that fits each shot from the video's recipe (an archive.org film gets newsreel, an aerial often tilt-shift). Use it where the story asks (the 1970s → archive_print or newsreel), not everywhere. A treatment for the other kind of media is translated, so the intent survives whichever picture is picked: archive_print on a video → newsreel, newsreel on a photo → archive_print, lighttable on a video → plain.
 - `visual`: optional per-scene override (`stock`, `archive`, `ai33_image`, `muse_image`, `muse_video`).
 
 **Rhythm rules** (the timeline check enforces the first):
-- Never more than **28 s** of plain footage with no text, card or layout. `plan.py timeline` lists any stretch that breaks this.
+- Never more than **20 s** with no text, card or layout (`pop_text` or `texts` count). `plan.py timeline` lists any stretch that breaks this. Measured on V0006: text was on screen only about a quarter of the time, with gaps of 30-60 s.
 - Use a **mix**: in a 10-20 minute video, aim for roughly 1 stat or list per minute, a frame or split every 1-2 minutes, bullets where the script lists things, and `full` scenes in between. Never the same non-full layout twice in a row.
 - A listicle title ("Japan's 7 inventions…") gets one `list` card per item, numbered in order.
 - Each video must look made for **its** story: the cards carry its facts and names, not generic words.
 - Follow the style's `layout_hint` for which layouts suit it.
 - `map`, `chart` and `timeline` are drawn in a headless browser (`motion.py`, about 1 minute each on Muse): use them where they carry the story, about 1 per 2-3 minutes, not as decoration. They need no footage (fetch skips them). If the browser can't run, the render shows the same facts as a plain card and lists the scene in `motion_fallbacks`.
 
-If `plan.py timeline` fails, it says exactly why. Fix plan.json and run it again (max 3 times).
+If `plan.py timeline` fails, it says exactly why. Fix plan.json and run it again (max 3 times). Its report also shows the pacing: `avg_shot_s`, `longest_shot_s`, `fewest_cuts_in_a_minute`, `montage_scenes`, `text_items`, and `plain_shots_over_cap` (should be empty). Log them.
+
+## Text on screen (v5)
+Every video draws, with its recipe: a **type pair** (the display font plus an accent font for emphasised words and a body font for small labels: editorial serif italic, handwriting, marker, mono, elegant italic, classic italic, heavy sans) and a **text set** of 6 layered effects from: word_stagger, mask_rise, tracking_in, bar_reveal, outline_stack, underline_draw, circle_draw, glow_type, big_small, box_stack, brush_marker, highlight, pop, slide_up. Key words and facts rotate through the set (the least used first, never the same twice in a row). Each text is placed in the calmest part of its shot's picture (left, right, upper or lower, not where the picture is busy) and not in the same spot as the text before. Years, dates, places and names keep their stamp / lower-third look. The render report lists `text_effects`, `text_positions` and `text_on_screen` (aim: 0.35-0.5). Full and kinetic captions page by sentence: a page never runs from one sentence into the next. Text avoids bright areas of the picture. Dark clips (brightness under 48/255, measured by fetch) are lifted in the render.
 
 ## Footage: candidates → Muse ranks → fetch
 Always pass `--sources <the row's Sources>` when it is set (see sheet-schema.md).
@@ -80,6 +88,9 @@ When `footage_ranking` = `on`:
    - disaster footage from another event or country presented as the one in the line
    - "lifestyle stock" that only shares a mood (popcorn by a fire for a line about heaters)
    - the same clip already picked for another shot (each clip once per video; fetch refuses repeats)
+   - a clip another video of this channel used in the last 120 days: `<work>/used_clips.json` records every video's clips, and candidates / fetch skip them (found in V0009: V0006's Broadway sign and New York street clips again)
+   - **a stranger's face under a real person's name.** When the shot's text names a person (lower third, frame or profile card, "who" line), the picture must be that real person (an archive photo whose title names them) or show no identifiable face: a silhouette from behind, hands, the place, a book, a document, a flag. A stock model under "NEVILLE GODDARD" or "ABDULLAH" tells viewers that is him (found live in V0006: a model's eyes as Neville, a stranger in a turban as Abdullah).
+   - legible text in the picture that says something else (a bank fraud alert on a phone, an app, a shop sign) when the line is not about it
    **Read the grey title line under every candidate** (its title or tags from the source). A title naming another country, city or event (e.g. "Ukraine missile strike", "Turkey earthquake", "Christmas market") is a 2, however well the picture fits. A missing title is not a reason to reject.
    A precise **photo** of the right object beats a vague video. Score honestly: a 6 is "acceptable filler", only for connective lines.
    For a `split` shot also give `pick2` (the right side): a different candidate.
@@ -87,6 +98,8 @@ When `footage_ranking` = `on`:
 3. **Round 2 for shots with no good pick** (pick `null` or score below 6). Don't leave them to the fetcher: its automatic search picks blind (live, 5 of 66 blind picks in a 20-minute video showed the wrong thing: a zombie hand, an oden pot, a soap bubble). Write `requery.json` = `{"<shot>": ["<new query>", …]}` with 2-4 **new, more visual** queries per shot: describe what can be filmed (e.g. "hands holding heat pack snow", not "kairo history"), and widen to a related subject when the exact one has no footage. Run `fetch_media.py … --mode candidates --requery requery.json --per-shot <n>`, look at every `candidates/retry_NN.jpg` (new candidates are numbered after the old ones), and update those shots in picks.json. One round 2 only.
 4. `fetch_media.py … --mode fetch` downloads the picks (backups if a pick fails) and checks every file. Shots still without a pick are searched automatically and listed in `auto_filled`; the review checks each of them.
 5. **Variety check:** look at every `candidates/picked_NN.jpg` (all chosen pictures in story order). If two shots more than a scene apart show **the same people, room, place or shoot** (stock sites sell many clips of one shoot under different ids; found live: the same family at the same table at 0:21 and 2:54), keep the better-fitting one, set the other to its backup (or round 2), delete that shot's `media/<shot>.*` and run fetch again. Only near-identical repeats are caught automatically (`same_shoot_skips`).
+   **The opening:** the first 3 shots after the title are bright, clear and striking: no near-black night shot as the hook (found in V0008: 0:06-0:10 almost black under "two in the morning"; show the lit phone or the face, not the dark room).
+   Also look for **runs of one kind of picture**: never more than 2 shots of the same kind within 30 seconds (found in V0008: three candle shots in 25 s), never more than 2 in a row of the same kind (sunsets, skies, moons, a phone in hands, a person at a window). Found live in V0006: four sunsets in the last 30 seconds, a sky clip followed by a sky photo. Swap the middle ones for their backups or a round-2 query that shows the line's action.
 When `footage_ranking` = `off`, run only `--mode auto`.
 
 **Other outcomes:**
@@ -114,7 +127,7 @@ Never download from YouTube or re-upload other creators' videos.
 
 ## Visual review (after render, before upload)
 1. `review_sheet.py --job <dir>`: contact sheets in `review/sheet_NN.jpg` with one frame from the middle of **every** shot (each tile = time + shot id, 16 per sheet; a 20-minute video with 218 shots gives 14 sheets). Shots nobody ranked are labelled **AUTO** in red: check those first. Look at every sheet.
-2. Flag only **clear** problems: the wrong subject, a burned-in watermark or logo, dominant foreign text, gore or nudity, a black or blank frame, or on-screen text that is cut off or overlaps other text.
+2. Flag only **clear** problems: the wrong subject, a burned-in watermark or logo, dominant foreign text, gore or nudity, a black or blank frame, on-screen text that is cut off or overlaps other text, **a named real person shown with a stranger's face** (always fix: swap to a no-face picture of the place, an object or a silhouette), legible unrelated text in the picture, or 3+ shots in a row of the same kind of picture.
 3. For a bad shot: delete `media/<shot>.*` (not the `.prep.jpg` of other shots), and in picks.json choose another candidate (or change the scene's queries and set its pick to null). Run fetch `--mode fetch`, then render again. Only changed shots re-render. One review round, then move on. Log what changed.
 
 ## Music
