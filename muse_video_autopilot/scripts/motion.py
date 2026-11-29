@@ -44,16 +44,38 @@ def ensure(work=None):
     pkg = (MOTION_DIR / "package.json").read_bytes()
     want = hashlib.md5(pkg).hexdigest()
     mark = inst / ".installed"
-    if mark.exists() and mark.read_text().strip() == want and (inst / "node_modules" / "puppeteer").exists():
+    if mark.exists() and mark.read_text().strip() == want and (inst / "node_modules" / "puppeteer").exists() \
+            and chrome_path(inst):
         return inst
     (inst / "package.json").write_bytes(pkg)
     log(f"motion: npm install into {inst} (first time or package.json changed)")
-    p = subprocess.run(["npm", "install", "--no-audit", "--no-fund", "--loglevel=error"], cwd=inst, env=_env(inst),
-                       capture_output=True, text=True, timeout=1800, shell=os.name == "nt")
+    env = _env(inst)
+    env["PUPPETEER_SKIP_DOWNLOAD"] = "true"   # Chrome is installed explicitly below (found live on Muse: the
+    p = subprocess.run(["npm", "install", "--no-audit", "--no-fund", "--loglevel=error"], cwd=inst, env=env,  # npm hook
+                       capture_output=True, text=True, timeout=1800, shell=os.name == "nt")       # left it empty)
     if p.returncode != 0:
         raise StepError("motion", "npm install failed: " + (p.stderr or p.stdout or "").strip()[-400:])
+    if not chrome_path(inst) and not os.environ.get("CHROME_PATH"):
+        log("motion: installing Puppeteer's Chrome")
+        p = subprocess.run(["npx", "--yes", "puppeteer", "browsers", "install", "chrome"], cwd=inst, env=_env(inst),
+                           capture_output=True, text=True, timeout=1800, shell=os.name == "nt")
+        if p.returncode != 0 or not chrome_path(inst):
+            raise StepError("motion", "Chrome install failed: " + (p.stderr or p.stdout or "").strip()[-400:])
     mark.write_text(want)
     return inst
+
+
+def chrome_path(inst):
+    """Puppeteer's Chrome, if it is really there (an executable file, not an empty folder)"""
+    if os.environ.get("CHROME_PATH") and Path(os.environ["CHROME_PATH"]).exists():
+        return os.environ["CHROME_PATH"]
+    try:
+        p = subprocess.run(["node", "-e", "const p=require('puppeteer');Promise.resolve(p.executablePath()).then(x=>console.log(x))"], cwd=inst,
+                           env=_env(inst), capture_output=True, text=True, timeout=120)
+        path = (p.stdout or "").strip().splitlines()[-1:] or [""]
+        return path[0] if path[0] and Path(path[0]).is_file() else None
+    except Exception:
+        return None
 
 
 def render(template, card, theme, dur, out_dir, work=None):
