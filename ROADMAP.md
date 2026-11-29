@@ -5,8 +5,16 @@ Written 2026-11-29 after the frame-by-frame review of V0006 and the v5.0 test re
 Everything below is what still looks the same from video to video, ordered by how much a viewer would notice it.
 
 **How to work on any item:** change the code on `main`, test locally with `dev/` (see the end of this file),
-then on Muse with "test the newest version", review the video frame by frame, and only then move it to `stable`
-(`git push origin <commit>:stable`). Muse has about 1.5 CPUs: measure the render time of every new effect
+then on Muse with "test the newest version", review the video frame by frame, and only then move it to `stable`.
+To promote, add a commit on top of stable whose files are exactly main's (stable keeps its history, no force-push):
+
+```
+git fetch origin
+NEW=$(git commit-tree "origin/main^{tree}" -p origin/stable -p origin/main -m "stable = <version>")
+git push origin $NEW:refs/heads/stable
+```
+
+Muse downloads the exact commit the branch points to, so this is all an update needs. Muse has about 1.5 CPUs: measure the render time of every new effect
 and drop or simplify anything that costs more than about 10% of a video's render.
 
 ---
