@@ -1,8 +1,12 @@
 """Keep the installed skill up to date with GitHub, safely.
 
-  python3 update.py check     -> {"installed": sha, "latest": sha, "update": bool}
-  python3 update.py apply     -> downloads the latest main branch, swaps it in, runs the offline
-                                 selftest, and ROLLS BACK to the previous version if the test fails.
+  python3 update.py check [--channel stable|main]  -> {"installed", "latest", "update", "channel"}
+  python3 update.py apply [--channel stable|main]  -> downloads that channel's newest commit, swaps it in,
+                                 runs the offline selftest, and ROLLS BACK to the previous version if it fails.
+
+Channels (the sheet's Settings.update_channel):
+  stable  (default) the `stable` branch: versions that have made a real test video. Scheduled runs use it.
+  main    the newest work, untested in a real video. Only for a deliberate test run.
 
 The skill folder is replaced as a whole: local edits are dropped (fixes belong in the repo).
 Nothing outside the skill folder is touched: sheet, Vault keys, $WORK and schedules stay as they are.
@@ -22,7 +26,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import SKILL_DIR, StepError, http, log, main_wrap  # noqa: E402
 
 REPO = "xazansth/muse-video-autopilot"
-BRANCH = "main"
+CHANNELS = ("stable", "main")
+DEFAULT_CHANNEL = "stable"
 FOLDER = "muse_video_autopilot"
 
 
@@ -31,12 +36,12 @@ def installed():
     return v.read_text().strip() if v.exists() else ""
 
 
-def latest():
+def latest(channel=DEFAULT_CHANNEL):
     """newest commit on the branch. git ls-remote first: it has no rate limit (found live: the GitHub
     API's 60 requests/hour per IP ran out on Muse's shared address). The API is the fallback."""
     if shutil.which("git"):
         try:
-            r = subprocess.run(["git", "ls-remote", f"https://github.com/{REPO}.git", f"refs/heads/{BRANCH}"],
+            r = subprocess.run(["git", "ls-remote", f"https://github.com/{REPO}.git", f"refs/heads/{channel}"],
                                capture_output=True, text=True, timeout=60)
             sha = (r.stdout or "").split()[0] if r.returncode == 0 and r.stdout.strip() else ""
             if len(sha) == 40:
@@ -44,20 +49,20 @@ def latest():
             log(f"git ls-remote gave nothing ({(r.stderr or '').strip()[:120]}) - trying the API")
         except (OSError, subprocess.TimeoutExpired) as e:
             log(f"git ls-remote failed ({e}) - trying the API")
-    d = http(f"https://api.github.com/repos/{REPO}/commits/{BRANCH}", "update",
+    d = http(f"https://api.github.com/repos/{REPO}/commits/{channel}", "update",
              headers={"Accept": "application/vnd.github+json"}, tries=3)
     return d["sha"]
 
 
-def check():
-    cur, new = installed(), latest()
-    return {"installed": cur or "unknown", "latest": new, "update": cur != new}
+def check(channel=DEFAULT_CHANNEL):
+    cur, new = installed(), latest(channel)
+    return {"installed": cur or "unknown", "latest": new, "update": cur != new, "channel": channel}
 
 
-def apply():
-    cur, new = installed(), latest()
+def apply(channel=DEFAULT_CHANNEL):
+    cur, new = installed(), latest(channel)
     if cur == new:
-        return {"updated": False, "version": cur, "note": "already up to date"}
+        return {"updated": False, "version": cur, "note": "already up to date", "channel": channel}
     raw = http(f"https://codeload.github.com/{REPO}/tar.gz/{new}", "update", want="bytes", timeout=120, tries=3)
     tmp = Path(tempfile.mkdtemp(prefix="mva_update_"))
     try:
@@ -99,15 +104,22 @@ def apply():
             shutil.copytree(backup, SKILL_DIR)
             raise StepError("update", f"new version {new[:7]} rejected and rolled back to {cur[:7] or 'previous'}: {why}",
                             retry=False)
-        return {"updated": True, "from": cur or "unknown", "to": new, "backup": str(backup)}
+        return {"updated": True, "from": cur or "unknown", "to": new, "backup": str(backup), "channel": channel}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
 def cli():
-    if len(sys.argv) < 2 or sys.argv[1] not in ("check", "apply"):
-        raise StepError("update", "usage: update.py check|apply", retry=False)
-    return check() if sys.argv[1] == "check" else apply()
+    args = sys.argv[1:]
+    if not args or args[0] not in ("check", "apply"):
+        raise StepError("update", "usage: update.py check|apply [--channel stable|main]", retry=False)
+    channel = DEFAULT_CHANNEL
+    if "--channel" in args:
+        i = args.index("--channel")
+        channel = (args[i + 1] if i + 1 < len(args) else "").strip().lower() or DEFAULT_CHANNEL
+    if channel not in CHANNELS:
+        raise StepError("update", f"unknown channel '{channel}': use stable or main", retry=False)
+    return check(channel) if args[0] == "check" else apply(channel)
 
 
 if __name__ == "__main__":

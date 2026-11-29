@@ -56,6 +56,11 @@ To redo a video, set its Status to `REDO`. To skip one, set it to `SKIP`.
 - **Licences:** footage comes only from free-licence sources and the clips you give it. It never downloads from YouTube (YouTube's terms forbid it, and reposting other channels' clips is what YouTube's reused-content rules demonetise): to use a clip you own, upload it to Drive and put the link in Footage Links. `CREDITS.md` and `description.txt` list the credits for your YouTube description.
 - **Costs:** AI33 credits for voice (and for AI images, music or AI33 sound effects if you choose them). Pexels, Pixabay, Wikimedia, Openverse, Internet Archive and NASA are free.
 
+## Versions: stable and main
+- **`stable`** is what every Muse install runs on its schedule (`Settings.update_channel` = `stable`, the default). A version reaches `stable` only after it has made a real test video that passed review.
+- **`main`** is the newest work. To try it, tell Muse **"test the newest version"** (it installs `main` for that one test), add a row and run it. Scheduled runs keep using `stable`.
+- **Promoting** a tested version (maintainers): `git push origin <tested commit>:stable`. Every install picks it up on its next run, tests it and rolls back if its selftest fails.
+
 ## Repo layout
 ```
 muse_video_autopilot/
