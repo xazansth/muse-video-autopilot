@@ -108,7 +108,7 @@ STYLE_ALIASES = {
     "world_documentary": {"grades": ["cool", "teal_orange", "neutral"], "transitions": ["dynamic", "calm", "clean"]},
 }
 POOLS = ("palettes", "fonts", "grades", "transitions", "texture", "text_kinds", "placement", "pacing", "type_pairs",
-         "text_sets")
+         "text_sets", "frame_sets", "split_sets", "card_sets", "overlays")
 
 
 def make_recipe(style, seed, lean=None):
@@ -163,11 +163,39 @@ def apply_recipe(style, r):
     if pick.get("text_sets"):   # key words and facts rotate through the video's own text effects
         s["text_set"] = list(pick["text_sets"]["effects"])
         s["kind_map"]["keyword"] = s["kind_map"]["fact"] = "auto"
+    if pick.get("frame_sets"):   # v6: the frame styles and split kinds this video rotates through
+        s["frame_set"] = list(pick["frame_sets"]["styles"])
+    if pick.get("split_sets"):
+        s["split_set"] = list(pick["split_sets"]["kinds"])
+    if pick.get("overlays"):     # a texture over the whole video: none, film dust, paper, a highlight glow
+        s["overlay"] = pick["overlays"]["name"]
+    if pick.get("card_sets"):    # one design per card type for the whole video
+        g["card_set"] = {k: v for k, v in pick["card_sets"].items() if k != "name"}
     moods = var.get("music_moods") or []
     if moods and isinstance(r.get("music_mood"), int):
         s["music"]["mood_prompt"] = moods[r["music_mood"] % len(moods)]
     s["recipe"] = r
     return s
+
+
+FINGERPRINT_KEEP = 30
+
+
+def fingerprints(job):
+    """{job name: {t, structure, layouts, recipe}} of this channel's recent videos (written by plan.py timeline)"""
+    return read_json(Path(job).resolve().parent.parent / "fingerprints.json", default={})
+
+
+def record_fingerprint(job, data):
+    p = Path(job).resolve().parent.parent / "fingerprints.json"
+    fp = read_json(p, default={})
+    fp[Path(job).resolve().name] = {**data, "t": time.time()}
+    keep = sorted(fp.items(), key=lambda kv: -kv[1].get("t", 0))[:200]
+    write_json(p, dict(keep))
+
+
+def recipe_overlap(a, b):
+    return sum(1 for k in POOLS if a.get(k) is not None and a.get(k) == b.get(k))
 
 
 def load_style(name, job=None):
@@ -188,6 +216,16 @@ def load_style(name, job=None):
     if not r:
         seed = int(hashlib.md5(Path(job).resolve().name.encode()).hexdigest()[:8], 16)
         r = make_recipe(style, seed, lean)
+        # v6: never the same look as a recent video. With 14 pools two random recipes rarely match much, but
+        # across hundreds of videos some would: redraw while it shares more than half its picks with one of the
+        # last FINGERPRINT_KEEP videos.
+        me = Path(job).resolve().name
+        recent = [v.get("recipe") or {} for k, v in sorted(fingerprints(job).items(), key=lambda kv: -kv[1].get("t", 0))
+                  if k != me][:FINGERPRINT_KEEP]
+        tries = 0
+        while recent and max(recipe_overlap(r, x) for x in recent) > len(POOLS) // 2 and tries < 25:
+            tries += 1
+            r = make_recipe(style, seed + 7919 * tries, lean)
         write_json(rp, r)
     else:   # a recipe from an older version: draw only the pools it lacks, keep everything it has
         new = make_recipe(style, int(r.get("seed", 0)) + 101, lean)

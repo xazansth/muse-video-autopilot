@@ -20,16 +20,19 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import StepError, load_style, main_wrap, probe, read_json, write_json  # noqa: E402
+from common import (FINGERPRINT_KEEP, StepError, fingerprints, load_style, main_wrap, probe, read_json,  # noqa: E402
+                    record_fingerprint, write_json)
 
 WPM = 150
 TEXT_TYPES = ("year", "date", "place", "name", "number", "keyword", "fact", "quote")
 # scene layouts (v3 "story engine"): how the scene is shown, not just what footage plays
 LAYOUTS = {"full": None, "frame": 5.5, "split": 5.5, "stat": 4.5, "list": 4.5, "bullets": 12.0, "quote": 7.0,
-           "map": 6.5, "chart": 7.0, "timeline": 9.0}   # map / chart / timeline: drawn by motion.py (headless browser)
-GRAPHIC_LAYOUTS = ("map", "chart", "timeline")   # full-frame graphics: no footage needed
+           "map": 6.5, "chart": 7.0, "timeline": 9.0,   # map / chart / timeline: drawn by motion.py (headless browser)
+           "kinetic": 6.0, "collage": 5.5}               # v6: a key sentence set as type; 3 pictures as prints
+GRAPHIC_LAYOUTS = ("map", "chart", "timeline", "kinetic")   # full-frame graphics: no footage needed
 CARD_KEYS = {"stat": ("value", "label"), "list": ("n", "title"), "bullets": ("points",), "quote": ("text",),
-             "frame": (), "split": (), "full": (), "map": (), "chart": ("title", "items", "source"), "timeline": ("events",)}
+             "frame": (), "split": (), "full": (), "map": (), "chart": ("title", "items", "source"), "timeline": ("events",),
+             "kinetic": ("text",), "collage": ()}
 MAX_PLAIN_S = 20.0   # longest stretch with no text, card or layout (found live: 34 text items in 16 min felt empty;
                      # V0006 had 30-60 s gaps, text on screen only ~25% of the time)
 # pacing (v5): how long a shot stays. Measured on V0006: shots were split evenly at <= 5.5 s, cut mid-phrase,
@@ -40,6 +43,10 @@ PACING = {"calm": {"target": 5.0, "max_plain": 6.5, "min": 2.4, "montage": 1.7},
           "medium": {"target": 4.0, "max_plain": 5.5, "min": 2.0, "montage": 1.4},
           "punchy": {"target": 3.0, "max_plain": 4.5, "min": 1.5, "montage": 1.1}}
 RHYTHM = (0.72, 0.85, 1.0, 1.0, 1.15, 1.3)   # shot-to-shot variation around the target
+# v6: the shape of the whole video (references/pipeline.md "Structures"); recorded with each video's fingerprint
+STRUCTURES = ("story", "countdown", "myth_vs_fact", "question_answer", "case_study", "then_and_now", "letter",
+              "investigation")
+SIMILAR_MAX = 0.8   # layout-sequence similarity (difflib ratio) above which, with the same structure, a plan is a copy
 BAD_PATTERNS = [
     (r"^\s{0,3}#{1,6}\s", "markdown heading"),
     (r"\*\*|__", "markdown bold"),
@@ -241,6 +248,10 @@ def timeline(a):
     scenes = plan.get("scenes") if isinstance(plan, dict) else None
     if not scenes:
         raise StepError("plan", "plan.json has no scenes", retry=False)
+    structure = plan.get("structure")
+    if structure not in STRUCTURES:
+        raise StepError("plan_check", f"plan.json needs a top-level structure: one of {', '.join(STRUCTURES)} "
+                                      f"(see references/pipeline.md, Structures)", retry=False)
     script_words = words((job / "script.txt").read_text(encoding="utf-8"))
     voice = probe(job / "voice.mp3")
     dur = voice["duration"]
@@ -312,6 +323,8 @@ def timeline(a):
                     problems.append(f"scene {sid}: timeline needs 2-6 events of {{year, label}}")
                 if card.get("at") and (not isinstance(card["at"], list) or len(card["at"]) != len(ev)):
                     problems.append(f"scene {sid}: timeline card.at needs one phrase per event")
+            if lay == "kinetic" and len(str(card.get("text", ""))) > 110:
+                problems.append(f"scene {sid}: kinetic text max 110 chars (one key sentence)")
             if lay == "quote" and len(str(card.get("text", ""))) > 160:
                 problems.append(f"scene {sid}: quote max 160 chars")
         if s.get("montage") not in (None, False, True):
@@ -361,6 +374,8 @@ def timeline(a):
             hold = min(12.0, max(5.0, last + 2.5)) if idx else (8.0 if lay == "bullets" else min(10.0, 2.4 + 0.9 * n_items))
         if lay == "chart":
             hold = min(8.0, 3.2 + 0.35 * len((s.get("card") or {}).get("items") or []))
+        if lay == "kinetic":   # the words land one by one: reading time plus a beat to hold
+            hold = min(8.0, max(3.5, len(str((s.get("card") or {}).get("text", "")).split()) / 2.6 + 1.6))
         if lay == "quote":     # reading time: about 3 words a second, plus the attribution
             hold = min(9.0, max(4.0, len(str((s.get("card") or {}).get("text", "")).split()) / 3 + 2.0))
         if hold and s.get("chapter"):   # a chapter card plays first: the layout's card comes after it
@@ -437,7 +452,22 @@ def timeline(a):
     plain_long = [o["id"] for o in out for sh in o["shots"] if sh["layout"] == "full" and sh["dur"] > P["max_plain"] + 0.3]
     starts = [sh["start"] for o in out for sh in o["shots"]]
     per_min = [sum(1 for t in starts if m * 60 <= t < m * 60 + 60) for m in range(int(dur // 60))]
+    # v6: not a copy of a recent video's plan (same structure and nearly the same run of layouts)
+    seq = [o["layout"] for o in out if o["layout"] != "full"]
+    me = job.resolve().name
+    import difflib
+    for other, fp in sorted(fingerprints(job).items(), key=lambda kv: -kv[1].get("t", 0))[:FINGERPRINT_KEEP]:
+        if other == me or fp.get("structure") != structure or len(seq) < 4:
+            continue
+        r_ = difflib.SequenceMatcher(None, seq, fp.get("layouts") or []).ratio()
+        if r_ > SIMILAR_MAX and not __import__("os").environ.get("VA_DEV"):   # dev/ test jobs reuse one plan
+            raise StepError("plan_check", f"this plan is {r_:.0%} the same as {other}'s ({structure}, layouts "
+                                          f"{' > '.join(seq[:8])}): change the structure or reorder / change layouts",
+                            retry=False)
+    record_fingerprint(job, {"structure": structure, "layouts": seq, "recipe": {k: v for k, v in style.get("recipe", {}).items()
+                                                                                  if k != "seed"}})
     write_json(job / "timeline.json", {"duration": dur, "timing_source": source, "style": a.style, "pacing": pacing,
+                                       "structure": structure,
                                        "scenes": out})
     return {"scenes": len(out), "shots": n_shots, "avg_shot_s": round(avg, 2), "duration": round(dur, 2),
             "pacing": pacing, "longest_shot_s": round(max(lens), 1),

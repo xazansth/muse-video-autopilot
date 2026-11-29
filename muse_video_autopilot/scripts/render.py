@@ -15,6 +15,7 @@ hash of exactly how it was made, so a stopped run resumes and a changed shot re-
 import argparse
 import hashlib
 import json
+import math
 import random
 import re
 import subprocess
@@ -26,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fx  # noqa: E402
 import motion  # noqa: E402
 import gfx  # noqa: E402
+import frames  # noqa: E402
 from common import ASSETS_DIR, StepError, load_style, log, main_wrap, need_tool, probe, read_json, run, write_json  # noqa: E402
 
 FPS = 30
@@ -34,8 +36,8 @@ W, H = 1920, 1080
 # unevenness 0.13 at crf 21 against 0.09 at 18 for the same perfectly smooth move); ~1.6x the file size
 ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-r", str(FPS), "-g", "60",
        "-maxrate", "16M", "-bufsize", "32M"]
-STRONG = {"whip", "zoom_punch", "flash", "glitch", "film_burn"}
-GRAPHIC_LAYOUTS = ("map", "chart", "timeline")   # full-frame motion graphics (motion.py), no footage
+STRONG = {"whip", "zoom_punch", "flash", "glitch", "film_burn", "iris", "wipe_diag", "bars", "brush"}
+GRAPHIC_LAYOUTS = ("map", "chart", "timeline", "kinetic")   # full-frame graphics, no footage
 
 
 # ---------- look ----------
@@ -102,9 +104,15 @@ def pick_transitions(shots, style, seed=0):
     return out   # out[i] = transition between shot i and i+1
 
 
+def _dark(style):
+    return style["gfx"].get("stamp_box", {}).get("color", "#0A0A0A").lstrip("#")
+
+
 def fx_in(t, style):
     d = style["transitions"].get("dur", 0.4)
     return {"fade": [f"fade=t=in:st=0:d={d}"],
+            "dip": [f"fade=t=in:st=0:d=0.32:color=0x{_dark(style)}"],
+            "blur": ["gblur=sigma=26:enable='lt(t,0.07)'", "gblur=sigma=10:enable='between(t,0.07,0.17)'"],
             "flash": ["fade=t=in:st=0:d=0.3:color=white"],
             "whip": ["gblur=sigma=50:sigmaV=0:enable='lt(t,0.13)'"],
             "glitch": ["rgbashift=rh=-16:bh=16:gv=6:enable='lt(t,0.2)'", "noise=alls=45:allf=t:enable='lt(t,0.12)'"]}.get(t, [])
@@ -113,6 +121,9 @@ def fx_in(t, style):
 def fx_out(t, D, style):
     d = style["transitions"].get("dur", 0.4)
     return {"fade": [f"fade=t=out:st={max(0, D - d):.3f}:d={d}"],
+            "dip": [f"fade=t=out:st={max(0, D - 0.32):.3f}:d=0.32:color=0x{_dark(style)}"],
+            "blur": [f"gblur=sigma=10:enable='between(t,{D - 0.17:.3f},{D - 0.07:.3f})'",
+                     f"gblur=sigma=26:enable='gte(t,{D - 0.07:.3f})'"],
             "flash": [f"fade=t=out:st={max(0, D - 0.07):.3f}:d=0.07:color=white"],
             "whip": [f"gblur=sigma=50:sigmaV=0:enable='gte(t,{D - 0.13:.3f})'"],
             "glitch": [f"rgbashift=rh=14:bh=-14:enable='gte(t,{D - 0.1:.3f})'"]}.get(t, [])
@@ -264,6 +275,9 @@ def layout_items(tl):
                           "sub": c.get("sub", ""), "side": "right" if side % 2 == 0 else "left"})
         elif lay == "split" and (c.get("left") or c.get("right")):
             items.append({**base, "kind": "split_labels", "left": c.get("left", ""), "right": c.get("right", "")})
+        elif lay == "kinetic":   # v6: the key sentence set as type on its own background
+            items.append({"kind": "kinetic", "text": c["text"], "emph": c.get("emph", ""), "start": sh["start"] + 0.1,
+                          "dur": sh["end"] - sh["start"] - 0.1, "scene": sc["id"], "position": "center"})
         elif lay in GRAPHIC_LAYOUTS:   # owns the whole shot, from its first frame
             card = {k: v for k, v in c.items() if k not in ("at", "times")}
             if lay == "timeline" and c.get("times"):
@@ -396,7 +410,8 @@ TEXT_SFX = {"pop": "pop", "slide_up": "swipe", "highlight": "swipe", "typewriter
             "lower_third": "swipe", "counter": "tick", "quote": "paper", "title": "riser", "chapter": "hit_soft",
             "motion": "whoosh_soft"}
 TRANS_SFX = {"whip": "whoosh", "zoom_punch": "hit", "flash": "flash", "glitch": "glitch",
-             "light_leak": "whoosh_soft", "film_burn": "whoosh_soft", "fade": None, "cut": None}
+             "light_leak": "whoosh_soft", "film_burn": "whoosh_soft", "fade": None, "cut": None,
+             "iris": "whoosh_soft", "wipe_diag": "swipe", "bars": "swipe", "brush": "paper", "dip": None, "blur": "whoosh_soft"}
 
 
 SFX_DENSITY = {   # found live (V0004): 31 sounds in 3:22 felt busy and cheap. Default "low".
@@ -429,9 +444,27 @@ def sfx_events(cuts, items, style, base_db, density="low"):
             if it["kind"] == "title":
                 ev.append((it["start"], "riser", gain + base_db))
                 ev.append((it["start"] + 1.0, "hit", gain - 2 + base_db))
+            elif it["kind"] == "chapter":   # v6: a riser leads into every chapter card
+                ev.append((max(0.0, it["start"] - 1.4), "riser", gain - 3 + base_db))
+                ev.append((it["start"] + 0.05, name, gain + base_db))
+            elif it["kind"] == "stat":
+                ev.append((it["start"] + 0.05, "hit_soft", gain + base_db))
             else:
                 ev.append((it["start"] + 0.05, name, gain + base_db))
     ev.sort()
+    # v6: the same sound twice within 10 s reads as a loop: swap it for a related one, or drop it
+    ALT = {"whoosh": "whoosh_soft", "whoosh_soft": "swipe", "swipe": "whoosh_soft", "hit": "hit_soft",
+           "hit_soft": "hit", "paper": "swipe", "pop": "tick", "type": "paper", "tick": "pop"}
+    varied = []
+    for e in ev:
+        recent = {x[1] for x in varied if e[0] - x[0] < 10.0}
+        if e[1] in recent and e[1] not in ("riser", "hit"):
+            alt = ALT.get(e[1])
+            if not alt or alt in recent:
+                continue
+            e = (e[0], alt, e[2])
+        varied.append(e)
+    ev = varied
     out = []
     for e in ev:   # no pile-ups: keep sounds at least `gap` apart (the louder wins); the title's riser+hit stay a pair
         if out and e[0] - out[-1][0] < dz["gap"] and not (out[-1][1] == "riser" and e[1] == "hit"):
@@ -444,7 +477,38 @@ def sfx_events(cuts, items, style, base_db, density="low"):
 
 # ---------- audio mix ----------
 
-def mix_audio(job, style, music, sfx_wav, music_db=None):
+def loudness(path, seconds=120):
+    """integrated loudness (LUFS) of the first `seconds` of a file, or None"""
+    import subprocess
+    try:
+        err = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-t", str(seconds), "-i", str(path), "-map", "0:a:0",
+                              "-af", "ebur128", "-f", "null", "-"], capture_output=True, text=True, timeout=600).stderr
+        m = re.findall(r"I:\s+(-?[\d.]+) LUFS", err or "")
+        v = float(m[-1]) if m else None
+        return v if v is not None and v > -70 else None
+    except Exception:
+        return None
+
+
+MUSIC_GAP_DB = 20.0   # the music bed sits this far under the voice (measured, not guessed: a track's own level varies)
+MUSIC_LEVELS = {}
+
+
+def music_plan(tracks, tl, dur):
+    """where each track plays: track 1 from the start, the next ones from the chapter starts nearest to an even split"""
+    if len(tracks) == 1:
+        return [(tracks[0], 0.0, dur)]
+    chapters = [sc["start"] for sc in tl["scenes"] if sc.get("chapter") and sc["start"] > 20]
+    starts = [0.0]
+    for k in range(1, len(tracks)):
+        want = dur * k / len(tracks)
+        near = min(chapters, key=lambda c: abs(c - want)) if chapters else want
+        starts.append(near if near > starts[-1] + 30 else want)
+    ends = starts[1:] + [dur]
+    return [(t, a, b) for t, a, b in zip(tracks, starts, ends)]
+
+
+def mix_audio(job, style, music, sfx_wav, music_db=None, tl=None):
     out = job / "render" / "audio.m4a"
     dur = probe(job / "voice.mp3")["duration"]
     inputs = ["-i", str(job / "voice.mp3")]
@@ -452,12 +516,33 @@ def mix_audio(job, style, music, sfx_wav, music_db=None):
     mix = ["[v2]"]
     n = 1
     if music:
-        vol = music_db if music_db is not None else style["music"].get("volume_db", -20)
-        inputs += ["-stream_loop", "-1", "-i", str(music)]
-        fc.append(f"[{n}:a]aresample=48000,aformat=channel_layouts=stereo,volume={vol}dB,afade=t=in:d=2[m]")
+        tracks = music if isinstance(music, list) else [music]
+        v_lufs = loudness(job / "voice.mp3")
+        parts = []
+        for k, (trk, a0, a1) in enumerate(music_plan(tracks, tl or {"scenes": []}, dur)):
+            if music_db is not None:
+                vol = music_db
+            else:   # v6: level each track against the voice (was a fixed -20 dB whatever the track's own loudness)
+                m_lufs = loudness(trk)
+                vol = (v_lufs - MUSIC_GAP_DB - m_lufs) if (v_lufs is not None and m_lufs is not None) \
+                    else style["music"].get("volume_db", -20)
+                vol = max(-40.0, min(0.0, vol))
+                MUSIC_LEVELS[Path(trk).name] = round(vol, 1)
+            xf = 2.5 if len(tracks) > 1 else 0
+            L = (a1 - a0) + xf
+            inputs += ["-stream_loop", "-1", "-i", str(trk)]
+            fc.append(f"[{n}:a]aresample=48000,aformat=channel_layouts=stereo,volume={vol:.2f}dB,atrim=0:{L:.3f},"
+                      f"afade=t=in:d={2 if k == 0 else xf}"
+                      + (f",afade=t=out:st={max(0, L - xf):.3f}:d={xf}" if k < len(tracks) - 1 else "")
+                      + f",adelay={int(a0 * 1000)}|{int(a0 * 1000)}[mt{k}]")
+            parts.append(f"[mt{k}]")
+            n += 1
+        if len(parts) > 1:
+            fc.append("".join(parts) + f"amix=inputs={len(parts)}:duration=longest:dropout_transition=0:normalize=0[m]")
+        else:
+            fc.append(f"{parts[0]}anull[m]")
         fc.append("[m][v1]sidechaincompress=threshold=0.04:ratio=5:attack=25:release=500[md]")
         mix.append("[md]")
-        n += 1
     else:
         fc.append("[v1]anullsink")
     if sfx_wav:
@@ -537,26 +622,112 @@ def layout_graph(s, layout, srcs, style, tin, tout):
         labels.append(ch)
     look = ",".join(look_filters(style))
     acc = style["gfx"].get("accent", "#FFFFFF").lstrip("#")
-    if layout == "split":
-        a = labels[0] + f",{look},crop={W // 2 - 6}:{H}:{W // 4 + 3}:0[l]"
-        b = (labels[1] if len(labels) > 1 else labels[0].replace("[0:v]", "[0:v]") + ",hflip") + f",{look},crop={W // 2 - 6}:{H}:{W // 4 + 3}:0[r]"
-        if len(labels) == 1:   # one picture only: mirror it (better than a black half)
-            fc = [labels[0] + f",{look},split=2[x1][x2]", f"[x1]crop={W // 2 - 6}:{H}:{W // 4 + 3}:0[l]",
-                  f"[x2]hflip,crop={W // 2 - 6}:{H}:{W // 4 + 3}:0[r]"]
-        else:
-            fc = [a, b]
-        fc.append(f"[l]pad={W // 2 + 6}:{H}:0:0:color=0x{acc}[lp];[lp][r]hstack=inputs=2" + ",".join([""] + fx_in(tin, style) + fx_out(tout, D, style)) + "[b0]")
+    if layout == "split":   # v6: vertical, diagonal, a wipe that pushes the second picture in, picture-in-picture
+        kind = s.get("split_kind") or "vertical"
+        two = len(labels) > 1
+        if kind == "vertical" or not two:
+            a = labels[0] + f",{look},crop={W // 2 - 6}:{H}:{W // 4 + 3}:0[l]"
+            b = (labels[1] if two else labels[0]) + (",hflip" if not two else "") + f",{look},crop={W // 2 - 6}:{H}:{W // 4 + 3}:0[r]"
+            if not two:   # one picture only: mirror it (better than a black half)
+                fc = [labels[0] + f",{look},split=2[x1][x2]", f"[x1]crop={W // 2 - 6}:{H}:{W // 4 + 3}:0[l]",
+                      f"[x2]hflip,crop={W // 2 - 6}:{H}:{W // 4 + 3}:0[r]"]
+            else:
+                fc = [a, b]
+            fc.append(f"[l]pad={W // 2 + 6}:{H}:0:0:color=0x{acc}[lp];[lp][r]hstack=inputs=2" + ",".join([""] + fx_in(tin, style) + fx_out(tout, D, style)) + "[b0]")
+            return inputs, fc
+        fc = [labels[0] + f",{look}[l]", labels[1] + f",{look}[r]"]
+        n = len(srcs)
+        tail = ",".join([""] + fx_in(tin, style) + fx_out(tout, D, style)) + "[b0]"
+        if kind == "diagonal":
+            mk, ln = frames.split_assets(style["gfx"], s["fxdir"])
+            inputs += ["-i", mk, "-i", ln]
+            fc += [f"[{n}:v]{still_frames(N)}format=gray[mk]", f"[{n + 1}:v]{still_frames(N)}format=rgba[ln]",
+                   "[r]format=rgba[ra];[ra][mk]alphamerge[rm]", "[l][rm]overlay=0:0:format=auto[d1]",
+                   "[d1][ln]overlay=0:0:format=auto" + tail]
+        elif kind == "wipe":   # the second picture pushes in from the right and stops at the middle
+            e = "pow(1-min(t/0.9,1),3)"
+            fc += [f"[r]crop={W // 2}:{H}:{W // 2}:0[rh]",
+                   f"[l][rh]overlay=x='{W // 2}+{W // 2}*{e}':y=0:eval=frame[d1]",
+                   f"[d1]drawbox=x='{W // 2 - 4}+{W // 2}*{e}':y=0:w=8:h=ih:color=0x{acc}:t=fill" + tail]
+        else:   # pip: the second picture in a white-bordered inset, bottom right, sliding in
+            iw, ih = 640, 360
+            x0, y0 = W - iw - 16 - 90, H - ih - 16 - 170
+            e = "pow(1-min(t/0.6,1),3)"
+            fc += [f"[r]scale={iw}:{ih},pad={iw + 16}:{ih + 16}:8:8:color=white[ri]",
+                   f"[l][ri]overlay=x='{x0}+{W - x0}*{e}':y={y0}:eval=frame" + tail]
         return inputs, fc
-    if layout == "frame":
+    if layout == "collage":   # v6: up to 3 pictures as prints dropping onto paper or the video's dark colour
+        seed = int(style.get("recipe", {}).get("seed", 1)) + s.get("side", 0)
+        bgk = ("paper", "dark", "gradient")[seed % 3]
+        bgp = frames.background(bgk, style["gfx"], s["fxdir"], seed)
+        n = len(srcs)
+        inputs += ["-i", bgp]
+        fc = [f"[{n}:v]{still_frames(N)}scale={W}:{H},setsar=1,format=yuv420p[bg]"]
+        n += 1
+        slots = [(-3.2, 110, 120), (2.6, 1010, 90), (-1.4, 560, 500)]
+        pw, ph = 760, 428
+        kit = frames.frame_kit("clean", pw, ph, style["gfx"], seed, s["fxdir"])
+        cur = "bg"
+        for k_, (ang, x, y) in enumerate(slots[:max(1, len(labels))]):
+            lab = labels[k_] if k_ < len(labels) else labels[0]
+            inputs += ["-i", kit["back"]]
+            fc += [lab + f",{look},scale={pw}:{ph},setsar=1,format=rgba[p{k_}]",
+                   f"[{n}:v]{still_frames(N)}format=rgba[bk{k_}]",
+                   f"[bk{k_}][p{k_}]overlay={kit['px']}:{kit['py']}:format=auto,"
+                   f"rotate={ang * math.pi / 180:.4f}:c=none:ow=iw:oh=ih[cd{k_}]"]
+            n += 1
+            t0 = 0.15 + 0.45 * k_
+            e = f"pow(1-min(max(t-{t0},0)/0.55,1),3)"
+            fc.append(f"[{cur}][cd{k_}]overlay=x='{x - frames.M}':y='{y - frames.M}-{H}*{e}':eval=frame:format=auto"
+                      f":enable='gte(t,{t0})'[cl{k_}]")
+            cur = f"cl{k_}"
+        fc.append(f"[{cur}]null" + ",".join([""] + fx_in(tin, style) + fx_out(tout, D, style)) + "[b0]")
+        return inputs, fc
+    if layout == "frame":   # v6: the video's frame styles in turn, each with its own background and entrance
         side = s.get("side", 0)
-        fw, fh = 1180, 664
-        x = 90 if side % 2 == 0 else W - fw - 90 - 16
-        y = (H - fh) // 2 - 8
-        fc = [labels[0] + f",{look},split=2[p1][p2]",
-              f"[p1]gblur=sigma=34,eq=brightness=-0.22:saturation=0.75,"
-              f"drawbox=x={x + 18}:y={y + 22}:w={fw + 16}:h={fh + 16}:color=black@0.45:t=fill[bg]",
-              f"[p2]scale={fw}:{fh},pad={fw + 16}:{fh + 16}:8:8:color=white[fg]",
-              f"[bg][fg]overlay={x}:{y}" + ",".join([""] + fx_in(tin, style) + fx_out(tout, D, style)) + "[b0]"]
+        fset = style.get("frame_set") or ["clean"]
+        fst = s.get("frame_style") or fset[side % len(fset)]
+        seed = int(style.get("recipe", {}).get("seed", 1))
+        fw, fh = (1100, 620) if fst in ("polaroid", "film", "stack", "taped", "torn") else (1180, 664)
+        kit = frames.frame_kit(fst, fw, fh, style["gfx"], seed + side, s["fxdir"], s.get("caption", ""))
+        bgk = frames.BACKGROUNDS[(side + seed) % len(frames.BACKGROUNDS)]
+        bgp = frames.background(bgk, style["gfx"], s["fxdir"], seed + side)
+        entry = frames.ENTRIES[(side * 3 + seed) % len(frames.ENTRIES)]
+        left = side % 2 == 0
+        x0 = 90 - kit["px"] if left else W - 90 - fw - kit["px"]
+        y0 = (H - (kit["ch"] - 2 * frames.M)) // 2 - frames.M - 6
+        n = len(srcs)
+        fc = [labels[0] + f",{look}" + (",split=2[p1][p2]" if not bgp else "[p2]")]
+        if bgp:
+            inputs += ["-i", bgp]
+            fc.append(f"[{n}:v]{still_frames(N)}scale={W}:{H},setsar=1,format=yuv420p[bg]")
+            n += 1
+        else:
+            fc.append("[p1]gblur=sigma=34,eq=brightness=-0.22:saturation=0.75[bg]")
+        fc.append(f"[p2]scale={fw}:{fh},setsar=1,format=rgba[pic0]")
+        pic = "pic0"
+        if kit["mask"]:
+            inputs += ["-i", kit["mask"]]
+            fc += [f"[{n}:v]{still_frames(N)}format=gray,scale={fw}:{fh}[mk]", "[pic0][mk]alphamerge[pic]"]
+            pic, n = "pic", n + 1
+        inputs += ["-i", kit["back"]]
+        fc += [f"[{n}:v]{still_frames(N)}format=rgba[bk]", f"[bk][{pic}]overlay={kit['px']}:{kit['py']}:format=auto[cd0]"]
+        n += 1
+        card = "cd0"
+        if kit["front"]:
+            inputs += ["-i", kit["front"]]
+            fc += [f"[{n}:v]{still_frames(N)}format=rgba[fr]", "[cd0][fr]overlay=0:0:format=auto[cd1]"]
+            card, n = "cd1", n + 1
+        if kit["angle"]:
+            a_ = kit["angle"] * math.pi / 180
+            fc.append(f"[{card}]rotate={a_:.4f}:c=none:ow=iw:oh=ih[cdr]")
+            card = "cdr"
+        if entry == "fade":
+            fc.append(f"[{card}]fade=t=in:st=0:d=0.5:alpha=1[cdf]")
+            card = "cdf"
+        xe, ye = frames.entry_xy(entry, x0, y0, 1 if left else -1)
+        fc.append(f"[bg][{card}]overlay=x='{xe}':y='{ye}':eval=frame:format=auto"
+                  + ",".join([""] + fx_in(tin, style) + fx_out(tout, D, style)) + "[b0]")
         return inputs, fc
     # stat / list / bullets / quote: the picture stays, pushed back so the card reads
     treat = {"stat": "gblur=sigma=16,eq=brightness=-0.20:saturation=0.6",
@@ -633,6 +804,18 @@ def shot_graph(s, src, info, style, tin, tout, overlays, srcs=None):
     if s.get("layout") in GRAPHIC_LAYOUTS:
         inp, cur = [], "b0"
         fc = [f"color=c=0x0a0a0c:s={W}x{H}:r={FPS}:d={D + 0.2:.3f},setsar=1[b0]"]
+        if s["layout"] == "kinetic":
+            bgp = frames.background(s.get("kinetic_bg", "dark"), style["gfx"], s["fxdir"], s["k"])
+            inp = ["-i", bgp]
+            fc = [f"[0:v]{still_frames(N)}scale={W}:{H},setsar=1,format=yuv420p[b0]"]
+            for i, (lst, x, y, off, is_leak) in enumerate(overlays, 1):
+                inp += ["-f", "concat", "-safe", "0", "-i", str(lst)]
+                sc = f",scale={W}:{H}" if is_leak else ""
+                fc.append(f"[{i}:v]format=rgba{sc},setpts=PTS-STARTPTS+({off:.4f})/TB[o{i}]")
+                fc.append(f"[{cur}][o{i}]overlay=x={x}:y={y}:eof_action=pass:format=auto[c{i}]")
+                cur = f"c{i}"
+            fc.append(f"[{cur}]" + ",".join(["null"] + fx_in(tin, style) + fx_out(tout, D, style)) + ",format=yuv420p[v]")
+            return inp, ";".join(fc)
         for i, (lst, x, y, off, is_leak) in enumerate(overlays):
             inp += ["-f", "concat", "-safe", "0", "-i", str(lst)]
             sc = f",scale={W}:{H}" if is_leak else ""
@@ -645,7 +828,7 @@ def shot_graph(s, src, info, style, tin, tout, overlays, srcs=None):
     punch = tin == "zoom_punch"
     if s.get("layout", "full") != "full":
         inp, fc = layout_graph(s, s["layout"], srcs or [(src, info)], style, tin, tout)
-        cur, n_in = "b0", len(srcs or [1])
+        cur, n_in = "b0", inp.count("-i")
         for i, (lst, x, y, off, is_leak) in enumerate(overlays):
             k = n_in + i
             inp += ["-f", "concat", "-safe", "0", "-i", str(lst)]
@@ -701,9 +884,16 @@ def shot_graph(s, src, info, style, tin, tout, overlays, srcs=None):
     if s.get("luma") is not None and s["luma"] < 48:   # a dark clip: lift the shadows so it reads (V0009: 17% of
         g_ = 1.45 if s["luma"] < 32 else 1.25          # the video under 40/255), never past what the clip holds
         lift = [f"eq=gamma={g_}:brightness=0.02:contrast=1.04"]
-    chain = [base] + lift + look_filters(style) + fx_in(tin, style) + fx_out(tout, D, style)
+    lb = []
+    if s.get("letterbox"):   # a dramatic line: cinema bars for this shot
+        lb = [f"drawbox=x=0:y=0:w=iw:h=132:color=black:t=fill,drawbox=x=0:y=ih-132:w=iw:h=132:color=black:t=fill"]
+    chain = [base] + lift + look_filters(style) + lb + fx_in(tin, style) + fx_out(tout, D, style)
     fc = [",".join(chain) + "[b0]"]
     cur = "b0"
+    if style.get("overlay") == "halation":   # a soft glow around the highlights, made at half size
+        fc.append(f"[b0]split[h1][h2];[h2]scale={W // 2}:{H // 2},curves=all='0/0 0.62/0 1/1',gblur=sigma=14,"
+                  f"scale={W}:{H}[hb];[h1][hb]blend=all_mode=screen:all_opacity=0.32[b0h]")
+        cur = "b0h"
     for i, (lst, x, y, off, is_leak) in enumerate(overlays, 1):
         inp += ["-f", "concat", "-safe", "0", "-i", str(lst)]
         sc = f",scale={W}:{H}" if is_leak else ""
@@ -738,8 +928,17 @@ def main(a):
             if sid not in media and sh.get("layout", "full") not in GRAPHIC_LAYOUTS:
                 raise StepError("render", f"no media for shot {sid}: run fetch_media.py first", retry=False)
             f0, f1 = round(sh["start"] * FPS), round(sh["end"] * FPS)
+            lay_ = sh.get("layout", "full")
+            card_ = sc.get("card") or {}
             shots.append({"sid": sid, "frames": f1 - f0, "k": k, "t0": f0 / FPS, "t1": f1 / FPS, "scene_start": j == 0,
-                          "layout": sh.get("layout", "full"), "side": sum(1 for x in shots if x.get("layout") == "frame")})
+                          "layout": lay_, "side": sum(1 for x in shots if x.get("layout") == lay_),
+                          "caption": card_.get("caption") or card_.get("kicker") or "",
+                          "frame_style": card_.get("frame") if card_.get("frame") in frames.STYLES else None,
+                          "fxdir": str(rdir / "frames"), "letterbox": bool(sc.get("letterbox")),
+                          "kinetic_bg": ("dark", "paper", "gradient")[(k + int(style.get("recipe", {}).get("seed", 0))) % 3]})
+            if lay_ == "split":
+                ks = style.get("split_set") or list(frames.SPLITS)
+                shots[-1]["split_kind"] = card_.get("split") if card_.get("split") in frames.SPLITS else ks[shots[-1]["side"] % len(ks)]
             k += 1
     total_frames = round(tl["duration"] * FPS)
     if abs(sum(s["frames"] for s in shots) - total_frames) > 2:
@@ -793,6 +992,10 @@ def main(a):
                 # keep the card's full time when the shot allows (found in testing: it was shortened to nothing)
                 cap = {"stat": 4.5, "list_item": 4.5}.get(li["kind"], 99)
                 li["dur"] = min(cap, end - li["start"]) if shot_end is None else end - li["start"]
+    for li in lay_items:   # kinetic type: dark ink on a paper background
+        if li["kind"] == "kinetic":
+            sh_ = next((x for x in shots if x["layout"] == "kinetic" and int(x["sid"][1:5]) == int(li["scene"])), None)
+            li["ink"] = "paper" if sh_ and sh_.get("kinetic_bg") == "paper" else "dark"
     pcache_p = rdir / "text_positions.json"
     pcache = read_json(pcache_p, default={})
     place_text(items, shots, media, job, style, captions in ("kinetic", "full"), pcache)
@@ -825,9 +1028,21 @@ def main(a):
     # light leaks / burns (drawn once per job)
     leak_lists = {}
     for t in ("light_leak", "film_burn"):
+        if t in trans:   # v6: three variants of each, used in turn (was one drawing per video)
+            leak_lists[t] = [fx.leak_frames(rdir / "fx" / f"{t}_{v}", t, seconds=0.9 if t == "light_leak" else 1.1,
+                                            palette=[tuple(c) for c in style.get("leak_palette", [])] or None,
+                                            seed=seed % 97 + 7 * v) for v in range(3)]
+    dark_rgb = tuple(int(_dark(style)[i:i + 2], 16) for i in (0, 2, 4))
+    shape_lists = {}
+    for t in fx.SHAPES:
         if t in trans:
-            leak_lists[t] = fx.leak_frames(rdir / "fx" / t, t, seconds=0.9 if t == "light_leak" else 1.1,
-                                           palette=[tuple(c) for c in style.get("leak_palette", [])] or None)
+            for half in ("in", "out"):
+                shape_lists[(t, half)] = fx.shape_frames(rdir / "fx" / f"{t}_{half}", t, dark_rgb, half, seed=seed % 89)
+    texture = None
+    if style.get("overlay") == "dust":
+        texture = fx.dust_frames(rdir / "fx" / "dust", seed=seed % 83)
+    elif style.get("overlay") == "paper":
+        texture = fx.paper_overlay(rdir / "fx" / "paper", seed=seed % 79)
 
     # segments
     seg_list, t0 = [], time.time()
@@ -847,22 +1062,33 @@ def main(a):
             info = probe(src)
             info["is_image"] = True
         overlays = []
+        if texture and s["layout"] not in GRAPHIC_LAYOUTS:
+            overlays.append((texture, 0, 0, 0.0, True))
         for tname, half in (("in", tin), ("out", tout)):
             if half in leak_lists:
                 L = 0.9 if half == "light_leak" else 1.1
                 off = -L / 2 if tname == "in" else s["frames"] / FPS - L / 2
-                overlays.append((leak_lists[half], 0, 0, off, True))
+                cut_i = i if tname == "in" else i + 1
+                overlays.append((leak_lists[half][cut_i % 3], 0, 0, off, True))
         for r in rendered:
             if r["start"] < s["t1"] and r["start"] + r["dur"] > s["t0"]:
                 overlays.append((r["list"], r["x"], r["y"], r["start"] - s["t0"], False))
+        for tname, half in (("in", tin), ("out", tout)):   # shape transitions go over everything, text included
+            if (half, tname) in shape_lists:
+                off = 0.0 if tname == "in" else s["frames"] / FPS - 0.36
+                overlays.append((shape_lists[(half, tname)], 0, 0, off, True))
         srcs = None
         if s["layout"] != "full" and s["layout"] not in GRAPHIC_LAYOUTS:
             srcs = [(src, info)]
-            if s["layout"] == "split" and (s["sid"] + "b") in media:
-                src_b = (job / "media" / media[s["sid"] + "b"]["file"]).resolve()
-                info_b = probe(src_b)
-                info_b["is_image"] = info_b["is_image"] or not info_b["duration"]
-                srcs.append((src_b, info_b))
+            for suf in (("b",) if s["layout"] == "split" else ("b", "c") if s["layout"] == "collage" else ()):
+                if (s["sid"] + suf) in media:
+                    src_b = (job / "media" / media[s["sid"] + suf]["file"]).resolve()
+                    info_b = probe(src_b)
+                    if info_b["is_image"] or not info_b["duration"]:
+                        src_b = prep_image(src_b, job / "media" / f"{s['sid']}{suf}.prep.jpg")
+                        info_b = probe(src_b)
+                        info_b["is_image"] = True
+                    srcs.append((src_b, info_b))
         inp, fcg = shot_graph(s, src, info, style, tin, tout, overlays, srcs)
         seg = rdir / f"seg_{i:05d}.mp4"
         seg_list.append(seg)
@@ -891,10 +1117,13 @@ def main(a):
 
     # sound
     music = None
-    if a.music and a.music != "none":
-        music = Path(a.music) if Path(a.music).is_absolute() else job / a.music
-        if not music.exists() or not probe(music)["has_audio"]:
-            raise StepError("render_audio", f"music file not usable: {music}", retry=False)
+    if a.music and a.music != "none":   # one file, or several (comma-separated) that change at chapters
+        music = []
+        for m_ in [x.strip() for x in a.music.split(",") if x.strip()]:
+            mp = Path(m_) if Path(m_).is_absolute() else job / m_
+            if not mp.exists() or not probe(mp)["has_audio"]:
+                raise StepError("render_audio", f"music file not usable: {mp}", retry=False)
+            music.append(mp)
     sfx_wav, n_ev = None, 0
     if a.sfx == "on":
         lib = fx.sfx_library(work, a.sfx_source)
@@ -903,7 +1132,7 @@ def main(a):
         n_ev = len(ev)
         if ev:
             sfx_wav = fx.build_sfx_track(ev, lib, tl["duration"], rdir / "sfx.wav", rdir / "sfx_tmp")
-    audio = mix_audio(job, style, music, sfx_wav, a.music_db)
+    audio = mix_audio(job, style, music, sfx_wav, a.music_db, tl)
 
     out = job / "out"
     out.mkdir(exist_ok=True)
@@ -934,10 +1163,11 @@ def main(a):
     counts = {}
     for t in trans:
         counts[t] = counts.get(t, 0) + 1
-    return {"video": str(final), "duration": round(p["duration"], 2), "size_mb": round(final.stat().st_size / 1e6, 1),
+    res = {"video": str(final), "duration": round(p["duration"], 2), "size_mb": round(final.stat().st_size / 1e6, 1),
             "shots": len(shots), "transitions": counts, "text_items": sum(1 for it in items if it["kind"] != "caption"),
             "layouts": {k: sum(1 for s in shots if s["layout"] == k) for k in sorted({s["layout"] for s in shots})},
             "motion_fallbacks": MOTION_FALLBACKS, "pacing": tl.get("pacing", ""),
+            "music_tracks": len(music or []), "music_levels_db": MUSIC_LEVELS,
             "text_effects": {k: sum(1 for it in items if it["kind"] == k) for k in sorted({it["kind"] for it in items})
                              if k not in ("caption", "title", "chapter")},
             "text_positions": {k: sum(1 for it in items if it.get("smart") and it.get("position") == k)
@@ -948,7 +1178,14 @@ def main(a):
             "treatments": {k: sum(1 for s in shots if s.get("treatment") == k) for k in sorted({s.get("treatment") or "-" for s in shots}) if k != "-"},
             "recipe": {k: v for k, v in (style.get("recipe") or {}).items() if k != "seed"},
             "caption_pages": sum(1 for it in items if it["kind"] == "caption"), "sfx_events": n_ev,
-            "render_min": round((time.time() - t_start) / 60, 1)}
+            "render_min": round((time.time() - t_start) / 60, 1),
+            "text_sequence": [it["kind"] for it in sorted(items, key=lambda x: x["start"]) if it.get("smart")],
+            "frame_styles": [s.get("frame_style") or (style.get("frame_set") or ["clean"])[s["side"] % len(style.get("frame_set") or ["clean"])]
+                             for s in shots if s["layout"] == "frame"],
+            "split_kinds": [s.get("split_kind") for s in shots if s["layout"] == "split"],
+            "overlay": style.get("overlay", "none")}
+    write_json(rdir / "report.json", res)   # qc.py reads it
+    return res
 
 
 def cli():

@@ -53,7 +53,7 @@ import creds  # noqa: E402
 from common import ASSETS_DIR, StepError, download, http, load_style, log, main_wrap, probe, read_json, run, write_json  # noqa: E402
 
 MIN_W = 1280
-GRAPHIC_LAYOUTS = ("map", "chart", "timeline")   # (as in plan.py) drawn by motion.py, no footage
+GRAPHIC_LAYOUTS = ("map", "chart", "timeline", "kinetic")   # (as in plan.py) drawn, no footage
 # public domain, CC0 and CC BY only: CC BY-SA would make the whole video share-alike (CC 4.0 counts
 # media synced into a video as an adaptation), which a monetised video can't be
 ALLOWED_WIKI = re.compile(r"^(public domain|pd\b|pd-|cc0|cc[ -]by[ -]?\d|cc[ -]by$)", re.I)
@@ -404,6 +404,26 @@ def ledger_record(job, manifest):
     write_json(ledger_path(job), {k: v for k, v in led.items() if float(v.get("t", 0)) > cut})
 
 
+SUBJECT_WINDOW_S = 30.0
+
+
+def subject_runs(shots, picks):
+    """v6: picks.json may tag each pick with `kind` (phone, sunset, window, candle, couple, hands, city, nature,
+    object, portrait, crowd, document...). Found in V0006/V0008: ten phone shots, four sunsets in a row, three
+    candles in 25 s. -> the shots that make a kind appear 3 times in a row or more than twice in 30 s."""
+    tagged = [(sh["start"], sh["sid"], str(picks[sh["sid"]]["kind"]).strip().lower()) for sh in shots
+              if sh["sid"] in picks and picks[sh["sid"]].get("kind") and picks[sh["sid"]].get("pick")]
+    out = []
+    for i, (t, sid, k) in enumerate(tagged):
+        if k in ("other", "-", ""):
+            continue
+        within = [x for x in tagged[:i] if x[2] == k and t - x[0] < SUBJECT_WINDOW_S]
+        row = i >= 2 and tagged[i - 1][2] == k and tagged[i - 2][2] == k
+        if row or len(within) >= 2:
+            out.append(f"{sid} '{k}' ({'third in a row' if row else f'{len(within) + 1} in {SUBJECT_WINDOW_S:.0f} s'})")
+    return out
+
+
 def setup(a):
     job = Path(a.job)
     style = load_style(a.style, a.job)
@@ -425,7 +445,7 @@ def setup(a):
     shots = []
     for sc in tl["scenes"]:
         for j, sh in enumerate(sc["shots"]):
-            shots.append({"sid": f"s{int(sc['id']):04d}_{j}", "scene": sc, "j": j, "dur": sh["dur"],
+            shots.append({"sid": f"s{int(sc['id']):04d}_{j}", "scene": sc, "j": j, "dur": sh["dur"], "start": sh["start"],
                           "mode": sc.get("visual") or a.visuals, "queries": sh.get("queries") or sc["queries"],
                           "layout": sh.get("layout", "full")})
     return job, style, tl, order, shots
@@ -533,7 +553,7 @@ def mode_candidates(a):
             used_here = used | near | {c["id"] for c in offered}
         else:
             used_here = used | near
-        cands = gather(sh, order, style, used_here, a.per_shot + (2 if sh["layout"] == "split" else 0))
+        cands = gather(sh, order, style, used_here, a.per_shot + {"split": 2, "collage": 4}.get(sh["layout"], 0))
         recent.append([c["id"] for c in cands])
         keep = []
         start = len(offered) if requery is not None else 0
@@ -724,10 +744,14 @@ def mode_fetch(a):
                     table.setdefault(s_, [])
                     if not any(c["cid"] == v for c in table[s_]):
                         table[s_].append({**own[v[4:]], "cid": v})
-        bad = [s for s, p in picks.items() for key in ("pick", "pick2")
+        bad = [s for s, p in picks.items() for key in ("pick", "pick2", "pick3")
                if p.get(key) and not any(c["cid"] == p[key] for c in table.get(s, []))]
         if bad:
             raise StepError("fetch", f"picks.json names candidates that don't exist: {bad[:8]}", retry=False)
+        runs = subject_runs(shots, picks)
+        if runs:
+            raise StepError("fetch", "picks repeat one kind of picture: " + "; ".join(runs[:6]) + ". Pick another "
+                                     "candidate (or round 2) for the later shot of each, then fetch again", retry=False)
 
     ai_used = sum(1 for v in manifest["shots"].values() if v.get("source") == "ai33_image")
     seen_shoots = []   # (thumb hash, author, title words) of every clip placed so far
@@ -804,21 +828,24 @@ def mode_fetch(a):
             continue
         c, got = picked
         used.add(c["id"])
-        if sh["layout"] == "split" and not existing(media_dir, sid + "b"):   # the second picture of a split screen
+        extra = {"split": [("b", "pick2")], "collage": [("b", "pick2"), ("c", "pick3")]}.get(sh["layout"], [])
+        for suf, key in extra:   # the second (and third) picture of a split screen / collage
+            if existing(media_dir, sid + suf):
+                continue
             second = None
-            c2 = next((x for x in table.get(sid, []) if x["cid"] == p.get("pick2")), None)
+            c2 = next((x for x in table.get(sid, []) if x["cid"] == p.get(key)), None)
             if c2 and c2["id"] not in used:
-                g2 = get_asset(c2, media_dir / (sid + "b"), sh["dur"])
+                g2 = get_asset(c2, media_dir / (sid + suf), sh["dur"])
                 second = g2 and (c2, g2)
             if not second:
                 for c2 in gather(sh, order, style, used, 6):
-                    g2 = get_asset(c2, media_dir / (sid + "b"), sh["dur"])
+                    g2 = get_asset(c2, media_dir / (sid + suf), sh["dur"])
                     if g2:
                         second = (c2, g2)
                         break
             if second:
                 used.add(second[0]["id"])
-                manifest["shots"][sid + "b"] = {"file": second[1].name, "source": second[0]["id"].split("-")[0],
+                manifest["shots"][sid + suf] = {"file": second[1].name, "source": second[0]["id"].split("-")[0],
                                                 "id": second[0]["id"], "page": second[0].get("page", ""),
                                                 "author": second[0].get("author", ""), "license": second[0].get("license", "")}
         manifest["shots"][sid] = {"file": got.name, "source": c["id"].split("-")[0], "id": c["id"], "page": c.get("page", ""),

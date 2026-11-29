@@ -20,6 +20,7 @@ One Google Sheet controls everything. **`sheet_schema.json` is the exact definit
 | `Status` | Muse (you may set `REDO`/`SKIP`) | blank/`NEW` → `RUNNING` → `DONE`, or `ERROR` → `FAILED`. |
 | `Step`, `Attempts`, `Error` | Muse | Where it is or where it failed, how many tries, and the exact reason. |
 | `Script File`, `Video Link`, `Folder Link`, `Duration`, `Updated At` | Muse | Results. |
+| `Quality` | Muse | The quality report's score (0-100) and, below 80, what failed (qc.py). |
 | `Notes` | you | Extra instructions for this video (angle, facts to include, things to avoid). |
 | `Sources` | you | Exactly where footage may come from, a comma list: `pexels`, `pixabay`, `wikimedia` (photos and videos), `openverse` (openly licensed photos from Flickr, museums and more), `archive`, `nasa`, `own`, `ai33_image`. Only public domain, CC0 and CC BY material is ever used (never CC BY-SA or NC). Examples: real footage only = `pexels,pixabay,wikimedia,openverse,archive,nasa,own`; only your clips = `own`; real + AI for gaps = `pexels,pixabay,wikimedia,ai33_image`. Blank means `default_sources`, then `Visuals`. With `ai33_image` in the list, a shot with no good real footage gets an AI33 picture instead of a weak clip. |
 | `Footage Links` | you | Your own or licensed clips for this video, one link per line: Google Drive files or folders, or direct links to files you have the rights to. Muse cuts them into pieces and uses the ones that fit first. YouTube links are skipped (YouTube's terms forbid downloading): upload the file to Drive instead. |

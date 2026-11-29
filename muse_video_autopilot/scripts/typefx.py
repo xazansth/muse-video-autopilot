@@ -604,3 +604,45 @@ KINDS = {"word_stagger": k_word_stagger, "mask_rise": k_mask_rise, "tracking_in"
          "bar_reveal": k_bar_reveal, "outline_stack": k_outline_stack, "underline_draw": k_underline_draw,
          "circle_draw": k_circle_draw, "glow_type": k_glow_type, "big_small": k_big_small, "box_stack": k_box_stack,
          "brush_marker": k_brush_marker}
+
+
+def k_kinetic(item, g, fr):
+    """v6 `kinetic` scene: one key sentence set large, its words landing one by one, the emphasised word in the
+    accent font and colour; dark ink when the scene's background is paper"""
+    on_paper = item.get("ink") == "paper"
+    ink = "#1C1A17" if on_paper else g["color"]
+    acc = g.get("stamp_box", {}).get("color", "#111111") if on_paper and g.get("accent", "").upper() in ("#F2E8CF",) \
+        else g["accent"]
+    n_ch = len(str(item["text"]))
+    scale = 1.45 if n_ch < 30 else 1.2 if n_ch < 60 else 0.95
+    lines, tw, th, _ = layout(dict(item, position="center"), g, scale=scale, max_w=G.W * 0.78)
+    allr = [(li, r) for li, l in enumerate(lines) for r in l["runs"]]
+    span = max(0.6, min(item["dur"] * 0.55, 0.32 * len(allr)))
+    step = span / max(1, len(allr))
+    ox, oy = (G.W - tw) // 2, (G.H - th) // 2
+
+    def ps(t):
+        return tuple(q((t - k * step) / 0.35) for k in range(len(allr)))
+
+    def draw(t):
+        c = Image.new("RGBA", (G.W, G.H), (0, 0, 0, 0))
+        for k, (li, r) in enumerate(allr):
+            p = ease(ps(t)[k])
+            if p <= 0:
+                continue
+            l = lines[li]
+            lay = Image.new("RGBA", (G.W, G.H), (0, 0, 0, 0))
+            draw_run(ImageDraw.Draw(lay), ox + line_x(l, tw, "center") + r["x"], oy + l["base"] + int(40 * (1 - p)), r,
+                     G.rgba(acc if r["e"] else ink))
+            c.alpha_composite(fade(lay, p))
+        return c
+    n = max(1, round(item["dur"] * G.FPS))
+    for i in range(n):
+        tt = i / G.FPS
+        t, a_out = timing(item, g, tt)
+        key = (ps(t), round(a_out, 2))
+        fr.add(key, lambda t=t, a_out=a_out: fade(draw(t), a_out))
+    return G.W, G.H, 0
+
+
+KINDS["kinetic"] = k_kinetic

@@ -1,4 +1,7 @@
-"""A local test job for the editing pipeline: a short script, a plan that uses every v5 field, and a
+"""(Set VA_DEV=1 when running plan.py on these jobs: they share one plan, which the "too similar to a recent
+video" check would otherwise refuse.)
+
+A local test job for the editing pipeline: a short script, a plan that uses every v5 field, and a
 stand-in voice taken from any video you have. No network, no AI33, no Muse.
 
   python dev/build_testjob.py --job dev_jobs/T1 --footage my_video.mp4 [--pacing medium]
@@ -32,6 +35,15 @@ SCENES = [
           shot_queries=["morning coffee", "walk to work", "evening meal", "bedside lamp", "city street", "kitchen window"])),
     ("When doubt comes back, and it will, you do not fight it. You notice it, and you return to the feeling of the end.",
      dict(pop_text="Return to the feeling", emph="feeling", queries=["person breathing calm eyes closed"])),
+    ("He learned this from a teacher in New York, who told him to stop asking and start living from the end.",
+     dict(layout="frame", card={"kicker": "The teacher", "title": "Living from the end", "sub": "New York, the 1930s",
+                                "caption": "New York, 1931"}, queries=["old new york street photo"])),
+    ("Before, he was waiting for proof. After, he behaved as if it had already happened.",
+     dict(layout="split", card={"left": "Waiting", "right": "Assumed"}, queries=["man waiting window", "man smiling walking"])),
+    ("You do not need to see how. You only need to know that it is done.",
+     dict(layout="kinetic", card={"text": "You only need to know that it is done.", "emph": "done"}, queries=["calm"])),
+    ("Morning, evening, and every quiet moment between them can hold that feeling.",
+     dict(layout="collage", queries=["morning coffee window", "evening city lights", "quiet reading chair"])),
     ("A single quiet session, done with real feeling, can do more than an hour of anxious repetition.",
      dict(layout="stat", card={"value": "1", "label": "quiet session, done with feeling"}, queries=["meditation room"])),
     ("So the practice is not about controlling another person or forcing an outcome. It is about changing your own state, and holding it with patience.",
@@ -53,7 +65,7 @@ def main():
     a = ap.parse_args()
     job = Path(a.job)
     (job / "media").mkdir(parents=True, exist_ok=True)
-    plan, script = {"pacing": a.pacing, "scenes": []}, []
+    plan, script = {"pacing": a.pacing, "structure": "story", "scenes": []}, []
     for i, (text, extra) in enumerate(SCENES, 1):
         extra = dict(extra)
         sc = {"id": i, "text": text, "queries": extra.pop("queries"), **extra}

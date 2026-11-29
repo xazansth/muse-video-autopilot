@@ -833,7 +833,8 @@ KINDS = {"pop": lambda it, g, fr: k_simple(it, g, fr, "pop"),
          "panel": k_panel, "split_labels": k_split_labels}
 import typefx  # noqa: E402  (v5 layered text effects; imports this module back for its helpers)
 KINDS.update(typefx.KINDS)
-FULL_FRAME = {"title", "chapter", "stat", "list_item", "bullets", "panel", "split_labels"}
+import cards  # noqa: E402  (v6 card designs)
+FULL_FRAME = {"kinetic", "title", "chapter", "stat", "list_item", "bullets", "panel", "split_labels"}
 
 DEFAULT_POS = {"title": "center", "chapter": "center", "quote": "center", "caption": "bottom", "lower_third": "lower_left",
                "date_stamp": "top_left", "counter": "center"}
@@ -847,7 +848,14 @@ def render_item(item, gfx_style, out_dir):
     item.setdefault("position", gfx_style.get("positions", {}).get(kind) or DEFAULT_POS.get(kind)
                     or gfx_style.get("position", "lower_left"))
     fr = Frames(out_dir)
-    cw, ch, pad = KINDS[kind](item, gfx_style, fr)
-    x, y = (0, 0) if kind in FULL_FRAME else place(cw, ch, item["position"], pad)
+    variant = (gfx_style.get("card_set") or {}).get(kind)   # v6: the video's card design for this card type
+    ck = f"{kind}:{variant}"
+    if variant and ck in cards.KINDS:
+        cw, ch, pad = cards.KINDS[ck](item, gfx_style, fr)
+        full = ck in cards.FULL
+    else:
+        cw, ch, pad = KINDS[kind](item, gfx_style, fr)
+        full = kind in FULL_FRAME
+    x, y = (0, 0) if full else place(cw, ch, item["position"], pad)
     return {"list": str(fr.write_list()), "x": int(x), "y": int(y), "start": item["start"], "dur": item["dur"],
             "frames": len(fr.cache)}

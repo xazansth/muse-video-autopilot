@@ -586,6 +586,10 @@
           [
             "fade",
             1
+          ],
+          [
+            "blur",
+            1
           ]
         ],
         "dur": 0.4
@@ -632,6 +636,10 @@
           [
             "fade",
             2
+          ],
+          [
+            "dip",
+            1
           ]
         ],
         "shot": [
@@ -697,6 +705,90 @@
           ]
         ],
         "dur": 0.25
+      },
+      {
+        "name": "shapes",
+        "scene": [
+          [
+            "iris",
+            2
+          ],
+          [
+            "wipe_diag",
+            2
+          ],
+          [
+            "dip",
+            1
+          ]
+        ],
+        "shot": [
+          [
+            "cut",
+            6
+          ],
+          [
+            "blur",
+            1
+          ]
+        ],
+        "dur": 0.35
+      },
+      {
+        "name": "editorial",
+        "scene": [
+          [
+            "brush",
+            2
+          ],
+          [
+            "bars",
+            1
+          ],
+          [
+            "fade",
+            2
+          ]
+        ],
+        "shot": [
+          [
+            "cut",
+            6
+          ],
+          [
+            "dip",
+            1
+          ]
+        ],
+        "dur": 0.35
+      },
+      {
+        "name": "modern",
+        "scene": [
+          [
+            "wipe_diag",
+            2
+          ],
+          [
+            "whip",
+            2
+          ],
+          [
+            "light_leak",
+            1
+          ]
+        ],
+        "shot": [
+          [
+            "cut",
+            5
+          ],
+          [
+            "blur",
+            1
+          ]
+        ],
+        "dur": 0.3
       }
     ],
     "texture": [
@@ -959,6 +1051,140 @@
         ]
       }
     ],
-    "_note_v5": "v5: pacing (calm / medium / punchy shot lengths, plan.json 'pacing' may override), type_pairs (the accent and body fonts next to the display font) and text_sets (the 6 text effects a video rotates through for key words) are drawn per video like the other pools."
+    "_note_v5": "v5: pacing (calm / medium / punchy shot lengths, plan.json 'pacing' may override), type_pairs (the accent and body fonts next to the display font) and text_sets (the 6 text effects a video rotates through for key words) are drawn per video like the other pools.",
+    "frame_sets": [
+      {
+        "name": "print",
+        "styles": [
+          "polaroid",
+          "clean",
+          "taped",
+          "stack"
+        ]
+      },
+      {
+        "name": "modern",
+        "styles": [
+          "card",
+          "outline",
+          "clean",
+          "film"
+        ]
+      },
+      {
+        "name": "craft",
+        "styles": [
+          "torn",
+          "taped",
+          "polaroid",
+          "stack"
+        ]
+      },
+      {
+        "name": "cinema",
+        "styles": [
+          "film",
+          "card",
+          "outline",
+          "polaroid"
+        ]
+      },
+      {
+        "name": "mixed",
+        "styles": [
+          "outline",
+          "torn",
+          "card",
+          "taped"
+        ]
+      }
+    ],
+    "split_sets": [
+      {
+        "name": "classic",
+        "kinds": [
+          "vertical",
+          "wipe",
+          "diagonal"
+        ]
+      },
+      {
+        "name": "dynamic",
+        "kinds": [
+          "diagonal",
+          "pip",
+          "wipe"
+        ]
+      },
+      {
+        "name": "inset",
+        "kinds": [
+          "pip",
+          "vertical",
+          "diagonal"
+        ]
+      }
+    ],
+    "card_sets": [
+      {
+        "name": "classic",
+        "chapter": "base",
+        "title": "base",
+        "stat": "base",
+        "list_item": "base",
+        "lower_third": "base",
+        "quote": "base"
+      },
+      {
+        "name": "bold",
+        "chapter": "band",
+        "title": "words",
+        "stat": "stamp",
+        "list_item": "tab",
+        "lower_third": "tag",
+        "quote": "base"
+      },
+      {
+        "name": "editorial",
+        "chapter": "number",
+        "title": "side",
+        "stat": "ring",
+        "list_item": "circle",
+        "lower_third": "line",
+        "quote": "editorial"
+      },
+      {
+        "name": "modern",
+        "chapter": "number",
+        "title": "words",
+        "stat": "bar",
+        "list_item": "circle",
+        "lower_third": "tag",
+        "quote": "editorial"
+      },
+      {
+        "name": "magazine",
+        "chapter": "band",
+        "title": "side",
+        "stat": "ring",
+        "list_item": "tab",
+        "lower_third": "line",
+        "quote": "editorial"
+      }
+    ],
+    "overlays": [
+      {
+        "name": "none"
+      },
+      {
+        "name": "dust"
+      },
+      {
+        "name": "paper"
+      },
+      {
+        "name": "halation"
+      }
+    ]
   }
 }

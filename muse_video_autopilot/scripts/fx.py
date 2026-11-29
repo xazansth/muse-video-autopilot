@@ -142,7 +142,10 @@ def build_sfx_track(events, lib, duration, out_wav, tmp_dir):
             for i, (t, name, gain) in enumerate(evs[:120], 1):
                 cmd += ["-i", str(lib[name])]
                 ms = int((t - k * WIN) * 1000)
-                fc.append(f"[{i}:a]aresample=48000,aformat=channel_layouts=mono,volume={gain}dB,adelay={ms}[e{i}]")
+                rv = random.Random(int(t * 1000))   # v6: the same sound never plays exactly the same way twice
+                rate, dv = rv.uniform(0.92, 1.08), rv.uniform(-1.5, 1.0)
+                fc.append(f"[{i}:a]aresample=48000,asetrate={int(48000 * rate)},aresample=48000,"
+                          f"aformat=channel_layouts=mono,volume={gain + dv:.2f}dB,adelay={ms}[e{i}]")
                 labels.append(f"[e{i}]")
             fc.append("".join(labels) + f"amix=inputs={len(labels)}:duration=first:dropout_transition=0:normalize=0,"
                                         f"atrim=0:{length}[m]")
@@ -179,3 +182,128 @@ def _silence(tmp, secs):
         run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", f"{secs:.3f}", str(p)],
             "sfx_track", timeout=60)
     return p
+
+
+# ---------- v6: shape transitions and overlays ----------
+# Until v5 every cut was a cut, fade, flash, whip, zoom punch, glitch, light leak or film burn, always drawn the
+# same way. Shape transitions close the outgoing shot into the video's dark colour and open the next one out of
+# it (each shot is rendered on its own, so the two halves meet at the cut). Drawn once per job, 960x540, scaled up.
+
+SHAPES = ("iris", "wipe_diag", "bars", "brush")
+
+
+def shape_frames(out_dir, kind, color, half, seconds=0.36, seed=3):
+    """half 'out': the picture is covered by the end; 'in': it is uncovered from the start. -> list.ffconcat"""
+    out_dir = Path(out_dir)
+    lst = out_dir / "list.ffconcat"
+    if lst.exists():
+        return lst
+    out_dir.mkdir(parents=True, exist_ok=True)
+    from PIL import ImageDraw
+    sw, sh = 960, 540
+    n = max(2, int(seconds * FPS))
+    rnd = random.Random(seed)
+    edge = [rnd.uniform(-18, 18) for _ in range(40)]
+    col = tuple(color) + (255,)
+    lines = ["ffconcat version 1.0"]
+    for i in range(n):
+        p = (i + 1) / n if half == "out" else 1 - i / n     # coverage 0..1
+        p = p * p * (3 - 2 * p)
+        img = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        if kind == "iris":
+            r = (1 - p) * math.hypot(sw, sh) / 2
+            d.rectangle([0, 0, sw, sh], fill=col)
+            if r > 1:
+                d.ellipse([sw / 2 - r, sh / 2 - r, sw / 2 + r, sh / 2 + r], fill=(0, 0, 0, 0))
+        elif kind == "wipe_diag":
+            x = -sh + (sw + 2 * sh) * p
+            d.polygon([(-sh, 0), (x, 0), (x - sh * 0.6, sh), (-sh, sh)], fill=col)
+        elif kind == "bars":
+            k = 6
+            for b in range(k):
+                q = min(1.0, max(0.0, p * 1.6 - b * 0.12))
+                y0 = b * sh / k
+                d.rectangle([0, y0, sw * q if b % 2 == 0 else sw, y0 + sh / k + 1] if b % 2 == 0 else
+                            [sw * (1 - q), y0, sw, y0 + sh / k + 1], fill=col)
+        else:   # brush: a rough stroke sweeping across, wide enough to cover
+            x = -200 + (sw + 400) * p
+            top = [(xx, -10 + edge[j % 40]) for j, xx in enumerate(range(-220, int(x) + 1, 24))]
+            bot = [(xx - 60, sh + 10 + edge[(j + 7) % 40]) for j, xx in reversed(list(enumerate(range(-220, int(x) + 1, 24))))]
+            if len(top) >= 2:
+                d.polygon(top + [(x + edge[3], sh * 0.5)] + bot, fill=col)
+        fn = f"s{i:03d}.png"
+        img.save(out_dir / fn, compress_level=1)
+        lines += [f"file '{fn}'", f"duration {1 / FPS:.6f}"]
+    lines.append(f"file 's{n - 1:03d}.png'")
+    lst.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return lst
+
+
+def dust_frames(out_dir, seconds=2.0, seed=11, cover_s=40.0):
+    """film dust and the odd scratch, looping (the list repeats to cover `cover_s` seconds)"""
+    out_dir = Path(out_dir)
+    lst = out_dir / "list.ffconcat"
+    if lst.exists():
+        return lst
+    out_dir.mkdir(parents=True, exist_ok=True)
+    from PIL import ImageDraw
+    rnd = random.Random(seed)
+    sw, sh = 960, 540
+    n = int(seconds * 12)   # 12 distinct frames a second is how dust reads; each shown for 1/12 s
+    names = []
+    for i in range(n):
+        img = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img)
+        for _ in range(rnd.randint(3, 9)):
+            x, y, r = rnd.uniform(0, sw), rnd.uniform(0, sh), rnd.uniform(0.6, 2.2)
+            c = rnd.choice([(250, 245, 235), (20, 18, 15)])
+            d.ellipse([x - r, y - r, x + r, y + r], fill=c + (rnd.randint(90, 170),))
+        if rnd.random() < 0.18:
+            x = rnd.uniform(0, sw)
+            d.line([(x, 0), (x + rnd.uniform(-6, 6), sh)], fill=(240, 235, 225, rnd.randint(40, 90)), width=1)
+        if rnd.random() < 0.1:
+            x, y = rnd.uniform(0, sw), rnd.uniform(0, sh)
+            d.arc([x, y, x + rnd.uniform(10, 40), y + rnd.uniform(4, 18)], 0, rnd.uniform(90, 250),
+                  fill=(235, 230, 220, 110), width=1)
+        fn = f"d{i:03d}.png"
+        img.save(out_dir / fn, compress_level=1)
+        names.append(fn)
+    lines = ["ffconcat version 1.0"]
+    for _ in range(int(cover_s / seconds) + 1):
+        for fn in names:
+            lines += [f"file '{fn}'", f"duration {1 / 12:.6f}"]
+    lines.append(f"file '{names[-1]}'")
+    lst.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return lst
+
+
+def paper_overlay(out_dir, seed=5, cover_s=40.0):
+    """a faint paper / fibre texture laid over the picture (one still, held)"""
+    out_dir = Path(out_dir)
+    lst = out_dir / "list.ffconcat"
+    if lst.exists():
+        return lst
+    out_dir.mkdir(parents=True, exist_ok=True)
+    from PIL import ImageDraw
+    rnd = random.Random(seed)
+    sw, sh = 960, 540
+    img = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+    px = img.load()
+    for y in range(sh):
+        for x in range(sw):
+            v = rnd.randint(0, 255)
+            if v > 236:
+                px[x, y] = (255, 250, 238, rnd.randint(14, 30))
+            elif v < 14:
+                px[x, y] = (30, 26, 20, rnd.randint(14, 28))
+    d = ImageDraw.Draw(img)
+    for _ in range(90):   # fibres
+        x, y = rnd.uniform(0, sw), rnd.uniform(0, sh)
+        a = rnd.uniform(0, math.pi)
+        L = rnd.uniform(6, 26)
+        d.line([(x, y), (x + L * math.cos(a), y + L * math.sin(a))], fill=(250, 245, 232, 26), width=1)
+    img = img.filter(ImageFilter.GaussianBlur(0.4))
+    img.save(out_dir / "p.png", compress_level=1)
+    lst.write_text(f"ffconcat version 1.0\nfile 'p.png'\nduration {cover_s:.3f}\nfile 'p.png'\n", encoding="utf-8")
+    return lst
