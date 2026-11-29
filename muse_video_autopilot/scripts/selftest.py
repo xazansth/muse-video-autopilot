@@ -147,6 +147,8 @@ def live(checks):
         import motion
         return motion.setup(types.SimpleNamespace(work=None))["motion"]
     check("motion", motion_check, checks, required=False)
+    check("openverse", lambda: http("https://api.openverse.org/v1/images/?q=winter&license=cc0,pdm,by&page_size=1",
+                                     "openverse").get("result_count", 0) > 0, checks, required=False)
     check("wikimedia", lambda: bool(http("https://commons.wikimedia.org/w/api.php?action=query&format=json&meta=siteinfo",
                                          "wikimedia")), checks, required=False)
     check("internet_archive", lambda: bool(http("https://archive.org/advancedsearch.php?q=title%3Aocean&fl%5B%5D=identifier"

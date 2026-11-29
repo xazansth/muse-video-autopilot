@@ -5,7 +5,7 @@ A skill for [Muse](https://muse.ai) that turns a Google Sheet into finished, pro
 Add a row with a **title**, or a title plus your **script** or your **voice-over**. Twice a day Muse picks up new rows and does the rest:
 1. Researches and writes the script (title-only rows)
 2. Voices it with **AI33** (your voice ID), with a transcript for timing
-3. Plans the edit **scene by scene like a documentary editor**: each scene gets a layout that fits what the narration does, and its own search for each shot. It finds footage from the sources you allow (Pexels, Pixabay, Wikimedia Commons, Internet Archive, NASA, **your own clips**, or AI33 images for gaps), **looks at the candidates and picks the best**, and never uses a clip twice
+3. Plans the edit **scene by scene like a documentary editor**: each scene gets a layout that fits what the narration does, and its own search for each shot. It finds footage from the sources you allow (Pexels, Pixabay, Wikimedia Commons photos and videos, Openverse, Internet Archive, NASA, **your own clips**, or AI33 images for gaps; only public domain, CC0 and CC BY material, never share-alike or non-commercial), **looks at the candidates and picks the best**, and never uses a clip twice
 4. Edits it in your chosen style:
    - scene layouts: full-screen **stats** that count up, **numbered list** cards, **bullet** lists that tick in as they're said, a **framed** picture with a text panel, **split screens** for comparisons, **quote** cards
    - animated text that lands on the exact word being spoken: typed date stamps, lower thirds, counters, highlights
@@ -54,7 +54,7 @@ To redo a video, set its Status to `REDO`. To skip one, set it to `SKIP`.
 ## Good to know
 - **Render time:** Muse's computer has no GPU. The self-test measures the real speed, and each run only starts videos that fit in its time.
 - **Licences:** footage comes only from free-licence sources and the clips you give it. It never downloads from YouTube (YouTube's terms forbid it, and reposting other channels' clips is what YouTube's reused-content rules demonetise): to use a clip you own, upload it to Drive and put the link in Footage Links. `CREDITS.md` and `description.txt` list the credits for your YouTube description.
-- **Costs:** AI33 credits for voice (and for AI images, music or AI33 sound effects if you choose them). Pexels, Pixabay, Wikimedia, Internet Archive and NASA are free.
+- **Costs:** AI33 credits for voice (and for AI images, music or AI33 sound effects if you choose them). Pexels, Pixabay, Wikimedia, Openverse, Internet Archive and NASA are free.
 
 ## Repo layout
 ```

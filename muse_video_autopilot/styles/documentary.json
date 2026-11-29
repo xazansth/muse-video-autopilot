@@ -4,7 +4,7 @@
   "description": "The one style. A cinematic documentary whose look is re-drawn for every video: each video gets its own recipe (palette, fonts, grade, transitions, grain, text animations, shot treatments) picked from the pools below and saved as recipe.json, and every shot gets a treatment that fits it (plain or drifting video, Ken Burns, light-table print, archive print, newsreel film, tilt-shift aerial).",
   "pace": {"min_shot_s": 3, "max_shot_s": 5.5},
   "video_share": 0.75,
-  "sources": ["pexels", "pixabay", "wikimedia", "archive", "nasa"],
+  "sources": ["pexels", "pixabay", "wikimedia", "openverse", "archive", "nasa"],
   "grade": {"contrast": 1.06, "brightness": 0.0, "saturation": 1.02, "gamma": 1.0, "sepia": 0, "grain": 3, "vignette": 0.33, "extra": ""},
   "letterbox": 0,
   "motion": {"zoom": 0.07, "pan": true},
