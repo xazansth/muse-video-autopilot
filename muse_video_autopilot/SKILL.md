@@ -36,9 +36,12 @@ Reference files: read them when you reach their step.
 1. **Connectors.** Confirm Google Sheets and Google Drive are connected (Google Docs is optional: script Docs can also be read through Drive). If one isn't, stop and tell the user: *Settings → Connectors → Google Sheets / Google Drive → Connect*.
 2. **Keys, in the Secure Vault only, never in the sheet or chat.** Custom connectors:
    - `custom.ai33`: host `api.ai33.pro`, header `xi-api-key` (**required**)
-   - `custom.pexels`: host `api.pexels.com`, header `Authorization` (optional, free)
-   - `custom.pixabay`: host `pixabay.com`, query parameter `key` (optional, free)
-   Send the secure setup links. Don't continue until `custom.ai33` exists. Scripts use them through `dynamic_credentials` (`add_surrogate_to_request` for headers, `url_with_surrogate_query_param` for Pixabay). Check that `scripts/creds.py` matches the helper's signatures.
+   - `custom.pexels`: host `api.pexels.com`, header `Authorization` (free; **strongly recommended**)
+   - `custom.pixabay`: host `pixabay.com`, query parameter `key` (free; **strongly recommended**)
+   Send all three secure setup links together and **ask for Pexels and Pixabay too**: they are where nearly all
+   modern stock video comes from (free keys: pexels.com/api, pixabay.com/api/docs). Without them the skill still
+   works, but only from Wikimedia, Openverse, Internet Archive and NASA: mostly photos and archive film, little
+   everyday modern footage. Continue without them only if the user says so. Don't continue until `custom.ai33` exists. Scripts use them through `dynamic_credentials` (`add_surrogate_to_request` for headers, `url_with_surrogate_query_param` for Pixabay). Check that `scripts/creds.py` matches the helper's signatures.
 2b. **Network approvals, now, while the user is here.** `python3 $SKILL_DIR/scripts/netcheck.py` touches every website the skill uses. Each new one shows an approval card: tell the user to choose **"Always allow this site"** on every card (the Browser settings don't cover programs). Run it again until it returns `ok`. Without this, a scheduled run stops at the first new site and waits for a click nobody gives.
 3. **Version.** `python3 $SKILL_DIR/scripts/update.py apply --channel stable`, so the newest tested version is installed and `VERSION` is written.
 4. **Selftest.** `python3 $SKILL_DIR/scripts/selftest.py --live`. All required checks must pass. Keep `render_speed`.
