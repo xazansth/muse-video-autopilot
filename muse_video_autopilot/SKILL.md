@@ -36,15 +36,19 @@ Reference files: read them when you reach their step.
 1. **Connectors.** Confirm Google Sheets and Google Drive are connected (Google Docs is optional: script Docs can also be read through Drive). If one isn't, stop and tell the user: *Settings → Connectors → Google Sheets / Google Drive → Connect*.
 2. **Keys, in the Secure Vault only, never in the sheet or chat.** Custom connectors:
    - `custom.ai33`: host `api.ai33.pro`, header `xi-api-key` (**required**)
-   - `custom.pexels`: host `api.pexels.com`, header `Authorization` (free; **strongly recommended**)
-   - `custom.pixabay`: host `pixabay.com`, query parameter `key` (free; **strongly recommended**)
-   Send all three secure setup links together and **ask for Pexels and Pixabay too**: they are where nearly all
-   modern stock video comes from (free keys: pexels.com/api, pixabay.com/api/docs). Without them the skill still
-   works, but only from Wikimedia, Openverse, Internet Archive and NASA: mostly photos and archive film, little
-   everyday modern footage. Continue without them only if the user says so. Don't continue until `custom.ai33` exists. Scripts use them through `dynamic_credentials` (`add_surrogate_to_request` for headers, `url_with_surrogate_query_param` for Pixabay). Check that `scripts/creds.py` matches the helper's signatures.
+   - `custom.pexels`: host `api.pexels.com`, header `Authorization` (**required**, free: pexels.com/api)
+   - `custom.pixabay`: host `pixabay.com`, query parameter `key` (**required**, free: pixabay.com/api/docs)
+   Send all three secure setup links together, in one message, with how to get each free key. Pexels and Pixabay
+   are where nearly all modern stock video comes from: without them a video gets only photos and archive film from
+   Wikimedia, Openverse, Internet Archive and NASA, often not matching the lines (found on a new account: a test
+   video of unrelated photos). **Don't continue until `custom.ai33` and at least one of `custom.pexels` /
+   `custom.pixabay` exist**; ask for the missing one again if needed. Only a user who explicitly says "no stock video"
+   may skip them: then set `Settings.default_sources` = `wikimedia,openverse,archive,nasa` and tell them the videos will
+   be mostly photos. Scripts use them through `dynamic_credentials` (`add_surrogate_to_request` for headers, `url_with_surrogate_query_param` for Pixabay). Check that `scripts/creds.py` matches the helper's signatures.
 2b. **Network approvals, now, while the user is here.** `python3 $SKILL_DIR/scripts/netcheck.py` touches every website the skill uses. Each new one shows an approval card: tell the user to choose **"Always allow this site"** on every card (the Browser settings don't cover programs). Run it again until it returns `ok`. Without this, a scheduled run stops at the first new site and waits for a click nobody gives.
 3. **Version.** `python3 $SKILL_DIR/scripts/update.py apply --channel stable`, so the newest tested version is installed and `VERSION` is written.
-4. **Selftest.** `python3 $SKILL_DIR/scripts/selftest.py --live`. All required checks must pass. Keep `render_speed`.
+4. **Selftest.** `python3 $SKILL_DIR/scripts/selftest.py --live`. All required checks must pass (that includes
+   `stock_video`: a working Pexels or Pixabay key). Keep `render_speed`.
 5. **Motion graphics.** `python3 $SKILL_DIR/scripts/motion.py setup` installs Node packages and a headless Chrome into `$WORK/tools/motion` (kept across restarts) and renders a 1-second test. If it fails, report the error; videos still render (map/chart/timeline scenes become plain cards).
 6. **Sound library.** `python3 $SKILL_DIR/scripts/ai33.py sfx-library --work ~/workspace/video-autopilot` (made once; sounds that fail fall back to the built-in ones).
 7. **Drive.** Folder `Muse Video Autopilot` with subfolders `Output` and `Music` (search first; reuse if present).
@@ -71,7 +75,7 @@ Reference files: read them when you reach their step.
 5. Read all four tabs and map columns by header name. Validate Settings: `voice_id` prefix (a bare 20-character ElevenLabs ID is fine: `ai33.py` adds `elevenlabs_` and preflight returns the full ID; write it back only to the cell it came from: a row's `Voice ID` stays in that row and never replaces `Settings.voice_id`), `default_style` exists, numbers are numbers. Bad values fall back to the defaults in sheet_schema.json, and each one is logged.
 6. `selftest.py`: if it fails, log the reason, write it to the Dashboard ("stopped: …"), clear the lock, and stop.
 7. If `sfx_source` = `ai33` and `$WORK/sfx_ai33/` has fewer than 12 sounds, run `ai33.py sfx-library` once.
-8. **Dashboard:** fill the `Dashboard` tab (format in sheet_schema.json): run status, queue, counts, what needs the user, recent problems, version, credits.
+8. **Dashboard:** fill the `Dashboard` tab (format in sheet_schema.json): run status, queue, counts, what needs the user, recent problems, version, credits. If the selftest reports `stock_keys` empty, `Needs you` says: "add your free Pexels and Pixabay keys (say 'set up the Pexels and Pixabay keys'): without them videos use photos only", and every row's `visuals` log line repeats it.
 
 ### R2. Pick rows
 Apply the status rules (sheet-schema.md). Give every picked row an `ID` if it has none. Go in sheet order. Start a row only if its estimated time (pipeline.md "Time") fits in what is left of this run and fewer than `max_videos_per_run` have been done. Other rows wait for the next run.

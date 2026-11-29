@@ -162,6 +162,12 @@ def text_effects():
 def live(checks):
     check("ai33", lambda: (http("https://api.ai33.pro/v1/health-check", "ai33", auth="custom.ai33"),
                            http("https://api.ai33.pro/v1/credits", "ai33", auth="custom.ai33"))[1], checks, required=True)
+    def stock():   # required: without a Pexels or Pixabay key a video gets photos only (found on a new account)
+        ok = [k for k in ("pexels", "pixabay") if checks.get(k, {}).get("ok")]
+        if not ok:
+            raise StepError("stock_video", "no working Pexels or Pixabay key: add the free keys in the Secure Vault "
+                                           "(custom.pexels, custom.pixabay); without them videos use photos only")
+        return ok
     if creds.available("custom.pexels"):
         check("pexels", lambda: len(http("https://api.pexels.com/videos/search?query=ocean&per_page=1", "pexels",
                                          auth="custom.pexels").get("videos", [])), checks, required=False)
@@ -176,6 +182,7 @@ def live(checks):
         import types
         import motion
         return motion.setup(types.SimpleNamespace(work=None))["motion"]
+    check("stock_video", stock, checks, required=True)
     check("motion", motion_check, checks, required=False)
     check("openverse", lambda: http("https://api.openverse.org/v1/images/?q=winter&license=cc0,pdm,by&page_size=1",
                                      "openverse").get("result_count", 0) > 0, checks, required=False)
@@ -202,7 +209,12 @@ def main():
     if failed:
         raise StepError("selftest", "required checks failed: " + "; ".join(f"{k}: {checks[k]['error']}" for k in failed)
                         + " | " + json.dumps(checks)[:1500], retry=False)
-    return {"checks": checks, "render_speed": speed}
+    stock_keys = [k for k in ("pexels", "pixabay") if creds.available(f"custom.{k}")]
+    res = {"checks": checks, "render_speed": speed, "stock_keys": stock_keys}
+    if not stock_keys:
+        res["needs_you"] = ("add your free Pexels and Pixabay keys (Secure Vault: custom.pexels, custom.pixabay): "
+                            "without them videos use photos only")
+    return res
 
 
 if __name__ == "__main__":

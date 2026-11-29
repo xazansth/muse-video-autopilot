@@ -37,7 +37,7 @@ No sheet template to copy: Muse builds the sheet itself from [sheet_schema.json]
    > Install the skill from https://github.com/xazansth/muse-video-autopilot (folder `muse_video_autopilot`), then set up video autopilot. Don't create the schedule until I approve a test video.
 3. Muse asks for your keys through **secure links** (they go into Muse's Secure Vault, never into the sheet or chat):
    - **AI33** API key (required: voice, speech-to-text, music)
-   - **Pexels** and **Pixabay** API keys (optional and free; much more real video footage)
+   - **Pexels** and **Pixabay** API keys (**required**, free: pexels.com/api and pixabay.com/api/docs). They are where the modern stock video comes from: without them videos get only photos and archive film, often unrelated. Setup won't finish without at least one, and the Dashboard warns if they go missing
 4. Give Muse your **AI33 voice ID** (or let it list voices for you to pick). Not needed if you always supply your own audio.
 5. Muse installs the newest version, runs a self-test, makes the sound-effect library, and creates the **Video Autopilot** sheet and Drive folder. It gives you both links.
 6. **Test:** add one row to `Videos` (Title + your Audio link, or Title only + Minutes) and say **"run video autopilot"** (a fresh Muse side chat per test keeps it focused). Watch the video.
