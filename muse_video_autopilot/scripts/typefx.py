@@ -376,13 +376,13 @@ def _emph_box(lines, tw, al):
     return lx, l["base"] - l["asc"], lx + l["w"], l["base"] + l["desc"]
 
 
-def _plain_in(item, g, lines, tw, al, c, p):
+def _plain_in(item, g, lines, tw, al, c, p, accent_word=True):
     lay = Image.new("RGBA", c.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(lay)
     for l in lines:
         for r in l["runs"]:
             draw_run(d, M + line_x(l, tw, al) + r["x"], M + l["base"] + int(22 * (1 - p)), r,
-                     G.rgba(g["accent"] if r["e"] else g["color"]))
+                     G.rgba(g["accent"] if (r["e"] and accent_word) else g["color"]))
     c.alpha_composite(fade(lay, p))
 
 
@@ -433,7 +433,7 @@ def k_circle_draw(item, g, fr):
     def draw(t):
         pt, pc = (ease(x) for x in ps(t))
         c = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
-        _plain_in(item, g, lines, tw, al, c, pt)
+        _plain_in(item, g, lines, tw, al, c, pt, accent_word=False)
         if pc > 0:
             n = 70
             turn = 2 * math.pi * 1.1 * pc
@@ -469,7 +469,7 @@ def k_glow_type(item, g, fr):
                 rr = dict(r, t=r["t"][:left])
                 left -= len(r["t"])
                 draw_run(d, M + line_x(l, tw, al) + r["x"], M + l["base"], rr,
-                         G.rgba(g["accent"] if r["e"] else g["color"]))
+                         G.rgba(g["color"]))
         a = 0.55 + 0.35 * math.sin(math.pi * min(1.0, pg)) if pg > 0 else 0.4
         glow = c.filter(ImageFilter.GaussianBlur(14))
         tint = Image.new("RGBA", c.size, G.rgba(g["accent"]))
@@ -577,7 +577,7 @@ def k_brush_marker(item, g, fr):
     dark = g.get("stamp_box", {}).get("color", "#111111")
 
     def ps(t):
-        return (q(t / 0.3), q((t - 0.32) / 0.38))
+        return (q(t / 0.3), q((t - 0.3) / 0.26))
 
     def draw(t):
         pt, pm = (ease(x) for x in ps(t))
@@ -593,7 +593,7 @@ def k_brush_marker(item, g, fr):
         d = ImageDraw.Draw(lay)
         for l in lines:
             for r in l["runs"]:
-                col = G.rgba(dark) if (r["e"] and pm > 0.5) else G.rgba(g["color"])
+                col = G.rgba(dark) if (r["e"] and pm >= 0.98) else G.rgba(g["color"])
                 draw_run(d, M + line_x(l, tw, al) + r["x"], M + l["base"], r, col)
         c.alpha_composite(fade(lay, pt))
         return c
