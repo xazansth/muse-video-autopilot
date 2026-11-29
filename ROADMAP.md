@@ -154,7 +154,7 @@ works as stand-in footage: the tools cut it into clips, so nothing is downloaded
 
 ```
 python dev/build_testjob.py --job dev_jobs/T1 --footage path/to/any_video.mp4 --pacing medium
-python muse_video_autopilot/scripts/plan.py timeline --job dev_jobs/T1 --style documentary
+VA_DEV=1 python muse_video_autopilot/scripts/plan.py timeline --job dev_jobs/T1 --style documentary
 python dev/build_media.py --job dev_jobs/T1 --footage path/to/any_video.mp4
 python muse_video_autopilot/scripts/render.py --job dev_jobs/T1 --style documentary --title "Test" --music none --sfx on --captions keywords
 python dev/fxsheet.py --background path/to/any_video.mp4 --pair hand --font grotesk --palette amber

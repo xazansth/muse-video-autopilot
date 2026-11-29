@@ -10,3 +10,5 @@ node_modules/
 *.mp4
 dev_jobs/
 fxsheet.jpg
+fingerprints.json
+sfx_builtin/

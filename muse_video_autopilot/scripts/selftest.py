@@ -20,7 +20,8 @@ from common import ASSETS_DIR, STYLES_DIR, StepError, http, main_wrap, run  # no
 
 REQ_STYLE_KEYS = {"name", "label", "description", "pace", "video_share", "sources", "grade", "motion", "transitions",
                   "gfx", "kind_map", "sfx_map", "captions_default", "music", "ai_image_prompt", "planner_hint", "layout_hint"}
-KNOWN_TRANSITIONS = {"cut", "fade", "flash", "whip", "zoom_punch", "glitch", "light_leak", "film_burn"}
+KNOWN_TRANSITIONS = {"cut", "fade", "flash", "whip", "zoom_punch", "glitch", "light_leak", "film_burn",
+                     "iris", "wipe_diag", "bars", "brush", "dip", "blur"}
 
 
 def style_fonts(s):
@@ -122,7 +123,9 @@ def test_render():
         (job / "recipe.json").write_text(json.dumps({"seed": 1, "palettes": "ice", "fonts": "condensed", "grades": "neutral",
                                                      "transitions": "clean", "texture": "light", "text_kinds": "slide",
                                                      "placement": "lower_left", "music_mood": 0, "pacing": "medium",
-                                                     "type_pairs": "editorial", "text_sets": "editorial"}))
+                                                     "type_pairs": "editorial", "text_sets": "editorial",
+                                                     "frame_sets": "print", "split_sets": "dynamic",
+                                                     "card_sets": "editorial", "overlays": "none"}))
         (job / "media.json").write_text(json.dumps({"shots": {"s0001_0": {"file": "s0001_0.jpg"},
                                                               "s0002_0": {"file": "s0002_0.src.mp4"},
                                                               "s0002_0b": {"file": "s0001_0.jpg"}}}))
@@ -156,7 +159,22 @@ def text_effects():
             gfx.render_item({"kind": e, "text": "Feel it as already true", "emph": "already", "start": 0,
                              "dur": 0.5, "position": ["lower_left", "mid_right", "upper_center"][i % 3]},
                             st["gfx"], Path(d) / e)
-    return {"effects": len(effects), "type_pairs": len(pairs)}
+        import cards
+        import frames
+        items = {"chapter": {"text": "A chapter", "number": 2}, "title": {"text": "A title", "sub": "sub"},
+                 "stat": {"text": "30", "sub": "years"}, "list_item": {"text": "An item", "number": 1},
+                 "lower_third": {"text": "A name", "sub": "a role"}, "quote": {"text": "A short quote.", "sub": "someone"}}
+        for i, ck in enumerate(cards.KINDS):   # v6 card designs
+            kind, var = ck.split(":")
+            g2 = dict(st["gfx"], card_set={kind: var})
+            gfx.render_item({"kind": kind, "start": 0, "dur": 0.5, **items[kind]}, g2, Path(d) / f"card_{i}")
+        gfx.render_item({"kind": "kinetic", "text": "It is already done.", "emph": "done", "start": 0, "dur": 0.5},
+                        st["gfx"], Path(d) / "kinetic")
+        for fst in frames.STYLES:   # v6 frame styles and backgrounds (the PNGs; the ffmpeg side runs in the test render)
+            frames.frame_kit(fst, 640, 360, st["gfx"], 1, Path(d) / "frames", "New York, 1931")
+        for bg in frames.BACKGROUNDS:
+            frames.background(bg, st["gfx"], Path(d) / "frames", 1)
+    return {"effects": len(effects), "type_pairs": len(pairs), "cards": len(cards.KINDS), "frames": len(frames.STYLES)}
 
 
 def live(checks):
