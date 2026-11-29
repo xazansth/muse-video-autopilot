@@ -482,35 +482,46 @@ def k_glow_type(item, g, fr):
 
 
 def k_big_small(item, g, fr):
+    """the emphasised word(s) big, the words before it small above and the words after it small below, so the line
+    still reads in order (V0010: "from one man" read "FROM MAN / ONE", "why stay for years?" read "WHY FOR YEARS? / STAY")"""
     ws = str(item["text"]).split()
     E = emph_indices(ws, item.get("emph"))
     if not E or len(E) == len(ws):
         E = {len(ws) - 1}
-    small_t = " ".join(w for i, w in enumerate(ws) if i not in E).upper()
-    big_t = " ".join(w for i, w in enumerate(ws) if i in E)
+    i0, i1 = min(E), max(E)
+    pre_t, big_t, post_t = " ".join(ws[:i0]).upper(), " ".join(ws[i0:i1 + 1]), " ".join(ws[i1 + 1:]).upper()
     tp = type_pair(g)
     sf = G.font(tp.get("body_font", "Inter.ttf"), g["size"] * 0.44, tp.get("body_weight"))
     TR = sf.size * 0.14
     big_item = {"text": big_t, "emph": big_t, "position": item.get("position")}
     blines, btw, bth, _ = layout(big_item, g, scale=1.35, max_w=G.W * 0.7)
-    sw = int(sum(sf.getlength(ch) for ch in small_t) + TR * max(0, len(small_t) - 1)) + 2
-    sh_ = sum(sf.getmetrics())
-    tw, gap = max(btw, sw), 10
-    cw, ch = tw + 2 * M, sh_ + gap + bth + 2 * M
+
+    def sw_of(t):
+        return int(sum(sf.getlength(ch) for ch in t) + TR * max(0, len(t) - 1)) + 2 if t else 0
+    sh_, gap = sum(sf.getmetrics()), 10
+    top = sh_ + gap if pre_t else 0
+    bot = gap + sh_ if post_t else 0
+    tw = max(btw, sw_of(pre_t), sw_of(post_t))
+    cw, ch = tw + 2 * M, top + bth + bot + 2 * M
     al = align_of(item)
 
     def ps(t):
-        return (q(t / 0.35), q((t - 0.15) / 0.45))
+        return (q(t / 0.35), q((t - 0.15) / 0.45), q((t - 0.4) / 0.4))
+
+    def small(c, t, y, p):
+        if p <= 0 or not t:
+            return
+        w = sw_of(t)
+        lay = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+        sx = (tw - w) / 2 if al == "center" else (tw - w) if al == "right" else 0
+        draw_run(ImageDraw.Draw(lay), M + sx - 40 * (1 - p), y + sf.getmetrics()[0], {"t": t, "f": sf},
+                 G.rgba(g["color"]), tracking=TR)
+        c.alpha_composite(fade(lay, p))
 
     def draw(t):
-        p1, p2 = (ease(x) for x in ps(t))
+        p1, p2, p3 = (ease(x) for x in ps(t))
         c = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
-        if p1 > 0 and small_t:
-            lay = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
-            sx = (tw - sw) / 2 if al == "center" else (tw - sw) if al == "right" else 0
-            draw_run(ImageDraw.Draw(lay), M + sx - 40 * (1 - p1), M + sf.getmetrics()[0],
-                     {"t": small_t, "f": sf}, G.rgba(g["accent"]), tracking=TR)
-            c.alpha_composite(fade(lay, p1))
+        small(c, pre_t, M, p1)
         if p2 > 0:
             s = 0.86 + 0.14 * p2
             lay = Image.new("RGBA", (btw + 4, bth + 4), (0, 0, 0, 0))
@@ -521,7 +532,8 @@ def k_big_small(item, g, fr):
             if s < 0.999:
                 lay = lay.resize((max(1, int(lay.width * s)), max(1, int(lay.height * s))), Image.LANCZOS)
             bx = (tw - lay.width) / 2 if al == "center" else (tw - lay.width) if al == "right" else 0
-            c.alpha_composite(fade(lay, p2), (int(M + bx), int(M + sh_ + gap)))
+            c.alpha_composite(fade(lay, p2), (int(M + bx), int(M + top)))
+        small(c, post_t, M + top + bth + gap, p3)
         return c
     return frames(item, g, fr, (cw, ch), draw, ps)
 

@@ -44,6 +44,8 @@ The edit is planned **scene by scene like a documentary editor**: what the viewe
   | `kinetic` | says the key sentence of a part: the line itself becomes the picture (words land one by one on a dark, paper or gradient background, no footage) | `text` (≤110 chars: the line or its core), `emph` (the word that matters) |
   | `collage` | lists or gathers several things at once (moments of a day, three examples, objects of a time) | none; in picks.json give `pick`, `pick2` and `pick3`: three different pictures, dropped onto the background as prints |
 
+  A layout scene needs enough narration to play: at least map 5 s, timeline 5 s, chart 4.5 s, bullets 4.5 s, collage 3.5 s, quote 3.5 s, kinetic 3 s, frame 3 s, split 3 s, stat 2.8 s, list 2.8 s (`plan.py timeline` refuses shorter ones; merge the scene with the next or use `full`).
+
   Optional on any `frame` card: `caption` (a polaroid's handwritten line, e.g. "New York, 1931"), `frame` to force one style (clean, polaroid, card, outline, torn, film, taped, stack). On a `split` card: `split` to force one kind (vertical, diagonal, wipe, pip). Left out, the video's recipe chooses (frame_sets / split_sets) and rotates them.
 
   The layout holds for its first few seconds (stat 4.5 s, list 4.5, frame 5.5, split 5.5, quote: reading time, bullets: until the last point has been said + 2.5 s); a longer scene then continues with normal shots. Cards read once and leave: a card that sits for 8 s feels slow (found live).

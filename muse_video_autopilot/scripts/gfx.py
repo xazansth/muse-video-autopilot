@@ -110,6 +110,14 @@ def with_shadow(img, sh):
     blur, (ox, oy), a = sh.get("blur", 12), sh.get("offset", [0, 4]), sh.get("alpha", 0.6)
     m = blur * 2 + max(abs(ox), abs(oy))
     out = Image.new("RGBA", (img.width + 2 * m, img.height + 2 * m), (0, 0, 0, 0))
+    if sh.get("backing"):   # words over a bright picture: a soft dark cloud around them, made at quarter size
+        al = Image.new("L", out.size, 0)
+        al.paste(img.split()[3], (m, m))
+        sm = al.resize((max(1, out.width // 4), max(1, out.height // 4)), Image.BILINEAR)
+        sm = sm.filter(ImageFilter.MaxFilter(5)).filter(ImageFilter.GaussianBlur(max(2, blur // 3)))
+        cloud = Image.new("RGBA", out.size, rgba(sh.get("color", "#000000")))
+        cloud.putalpha(sm.resize(out.size, Image.BILINEAR).point(lambda v: int(min(255, v * 1.6) * sh["backing"])))
+        out.alpha_composite(cloud)
     alpha = img.split()[3].point(lambda v: int(v * a))
     shadow = Image.new("RGBA", img.size, rgba(sh.get("color", "#000000")))
     shadow.putalpha(alpha)
@@ -754,6 +762,10 @@ def k_panel(item, g, fr):
     colw = int(W * 0.29)
     x0 = int(W * 0.675) if side == "right" else 90
     kick = _style_text(g, item.get("kicker", ""))
+    while kick and fk.size > 26 and text_size(fk, kick, 4)[0] > colw - 62:   # V0010: the kicker ran off the frame
+        fk = _lf(g, "body", fk.size - 3, "Bold")
+    paper = item.get("ink") == "paper"   # V0010: white text on a paper background could not be read
+    c_title, c_body = ("#16181C", "#3A3A3A") if paper else ("#FFFFFF", "#E6E6E6")
     tl_ = wrap(_style_text(g, item.get("text", "")), ft, colw)
     bl = wrap(item.get("sub", ""), fb, colw)
     n = max(1, round(item["dur"] * FPS))
@@ -779,12 +791,12 @@ def k_panel(item, g, fr):
                 y += 60
             for ln in tl_:
                 if ta > 0:
-                    draw_text(d, (x0, y + int(30 * (1 - ta))), ln, ft, rgba("#FFFFFF", ta * (1 - out)))
+                    draw_text(d, (x0, y + int(30 * (1 - ta))), ln, ft, rgba(c_title, ta * (1 - out)))
                 y += lt
             y += 24
             for ln in bl:
                 if ba > 0:
-                    draw_text(d, (x0, y), ln, fb, rgba("#E6E6E6", ba * (1 - out)))
+                    draw_text(d, (x0, y), ln, fb, rgba(c_body, ba * (1 - out)))
                 y += lb
             return c
         fr.add(key, make)
@@ -812,7 +824,7 @@ def k_split_labels(item, g, fr):
                     continue
                 lw, lh = text_size(f, lab, 2)
                 cx = W // 4 + k * W // 2
-                y = H - 200 + int(30 * (1 - al))
+                y = (110 if item.get("top") else H - 200) + int(30 * (1 - al))
                 d.rectangle([cx - lw // 2 - 28, y - 10, cx + lw // 2 + 28, y + lh + 12], fill=rgba("#000000", 0.6 * al * (1 - out)))
                 d.rectangle([cx - lw // 2 - 28, y + lh + 12, cx + lw // 2 + 28, y + lh + 18], fill=rgba(acc, al * (1 - out)))
                 draw_text(d, (cx - lw // 2, y), lab, f, rgba("#FFFFFF", al * (1 - out)), 2)
@@ -847,6 +859,9 @@ def render_item(item, gfx_style, out_dir):
     item = dict(item)
     item.setdefault("position", gfx_style.get("positions", {}).get(kind) or DEFAULT_POS.get(kind)
                     or gfx_style.get("position", "lower_left"))
+    if item.get("bright_bg") and kind not in FULL_FRAME:
+        gfx_style = {**gfx_style, "shadow": {**(gfx_style.get("shadow") or {"blur": 16, "offset": [0, 4], "alpha": 0.8}),
+                                             "backing": 0.55}}
     fr = Frames(out_dir)
     variant = (gfx_style.get("card_set") or {}).get(kind)   # v6: the video's card design for this card type
     ck = f"{kind}:{variant}"

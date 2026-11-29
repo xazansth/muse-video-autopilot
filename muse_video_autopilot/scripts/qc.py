@@ -6,7 +6,7 @@ Measures what the reviews of V0006-V0009 found by hand, so every video is checke
   pacing         plain shots over the pacing's cap, the minute with the fewest cuts
   text           share of the video with text on screen (aim 0.35-0.5), the same text effect 3 times in a row
   footage        a kind of picture 3 times in a row or more than twice in 30 s (picks.json `kind` tags)
-  picture        repeated frames inside motion (stutter), black runs, the share of very dark seconds
+  picture        repeated frames inside motion (stutter), black runs, the share of very dark seconds, a colour cast
   sound          loudness of the final mix (-14 LUFS)
 A hard fail costs 20 points, a warning 5; the video passes with no hard fail and a score of at least 80.
 Writes <job>/qc.json. Muse makes one fix round for a failing video, runs qc.py again, and writes the score to the
@@ -25,6 +25,7 @@ from common import StepError, main_wrap, probe, read_json, write_json  # noqa: E
 PASS_SCORE = 80
 TEXT_RANGE = (0.30, 0.62)
 MIN_CUTS = {"calm": 6, "medium": 8, "punchy": 10}
+CAST_WARN, CAST_FAIL = 9.0, 15.0
 
 
 def picture_scan(video):
@@ -60,6 +61,19 @@ def picture_scan(video):
     secs = [sum(means[k:k + 30]) / max(1, len(means[k:k + 30])) for k in range(0, n, 30)]
     return {"frames": n, "repeated_at": rep_at, "black_runs_at": black,
             "dark_share": round(sum(1 for v in secs if v < 40) / max(1, len(secs)), 3)}
+
+
+def colour_cast(video):
+    """mean of (R+B)/2 - G over one small frame a second: about 0 for normal footage, a grade or a warm palette
+    included (V0008/V0009: -1); V0010's YUV highlight glow made it +33 (everything magenta), a green cast goes negative"""
+    p = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-vf", "fps=1,scale=32:18,format=rgb24", "-f",
+                        "rawvideo", "-"], capture_output=True, timeout=3600)
+    d = p.stdout
+    n = len(d) // 3
+    if not n:
+        return None
+    r, g, b = (sum(d[k::3]) / n for k in range(3))
+    return round((r + b) / 2 - g, 1)
 
 
 def lufs(video):
@@ -138,6 +152,13 @@ def main():
         fails.append(f"black picture at {pic['black_runs_at'][:5]} s")
     if pic["dark_share"] > 0.15:
         warns.append(f"{pic['dark_share']:.0%} of the video is very dark")
+
+    cast = colour_cast(video)
+    m["colour_cast"] = cast
+    if cast is not None and abs(cast) > CAST_FAIL:
+        fails.append(f"colour cast {cast:+.0f} ({'magenta' if cast > 0 else 'green'}): the picture is tinted from end to end")
+    elif cast is not None and abs(cast) > CAST_WARN:
+        warns.append(f"colour cast {cast:+.0f} ({'magenta' if cast > 0 else 'green'})")
 
     loud = lufs(video)
     m["lufs"] = loud

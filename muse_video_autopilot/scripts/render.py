@@ -211,6 +211,9 @@ def _frame_gray(path, t, is_img):
         return None
 
 
+BRIGHT_BG = 135   # mean grey (0-255) of a text spot above which the words get a dark backing
+
+
 def place_text(items, shots, media, job, style, captions_on, cache):
     from PIL import ImageFilter, ImageStat
     default = style["gfx"].get("positions", {}).get("slide_up") or style["gfx"].get("position", "lower_left")
@@ -222,6 +225,7 @@ def place_text(items, shots, media, job, style, captions_on, cache):
         key = f"{it['scene']}:{it['start']:.2f}:{it['text']}"
         if key in cache:
             it["position"] = prev = cache[key]
+            it["bright_bg"] = cache.get(key + ":bright", False)
             continue
         mid = it["start"] + min(1.0, it["dur"] / 2)
         sh = next((x for x in shots if x["t0"] <= mid < x["t1"]), None)
@@ -233,7 +237,7 @@ def place_text(items, shots, media, job, style, captions_on, cache):
         if g is None:
             continue
         busy = g.filter(ImageFilter.FIND_EDGES)
-        best, best_s = None, None
+        best, best_s, best_l = None, None, 0.0
         for name in allowed:
             x0, y0, x1, y1 = SPOTS[name]
             box = (int(x0 * 192), int(y0 * 108), int(x1 * 192), int(y1 * 108))
@@ -241,10 +245,29 @@ def place_text(items, shots, media, job, style, captions_on, cache):
             score = ImageStat.Stat(busy.crop(box)).mean[0] + 0.15 * st_.stddev[0] + 0.35 * max(0.0, st_.mean[0] - 150)
             score *= (1.18 if name == prev else 1.0) * (1 + 0.1 * recent[-4:].count(name)) * (0.95 if name == default else 1.0)
             if best_s is None or score < best_s:
-                best, best_s = name, score
+                best, best_s, best_l = name, score, st_.mean[0]
         it["position"] = cache[key] = prev = best
+        # v6.0.1: a bright spot (V0010: orange words on pink walls and pages) gets a soft dark backing behind the words,
+        # also when the text runs on over a cut into a brighter shot
+        x0, y0, x1, y1 = SPOTS[best]
+        box = (int(x0 * 192), int(y0 * 108), int(x1 * 192), int(y1 * 108))
+        for sh2 in shots:
+            if sh2 is sh or sh2["layout"] != "full" or sh2["sid"] not in media or best_l > BRIGHT_BG:
+                continue
+            if sh2["t0"] < it["start"] + it["dur"] and sh2["t1"] > it["start"]:
+                f2 = job / "media" / media[sh2["sid"]]["file"]
+                t2 = max(sh2["t0"], it["start"]) + 0.3 - sh2["t0"]
+                g2 = _frame_gray(f2, t2 + 0.5, f2.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp"))
+                if g2 is not None:
+                    best_l = max(best_l, ImageStat.Stat(g2.crop(box)).mean[0])
+        it["bright_bg"] = cache[key + ":bright"] = best_l > BRIGHT_BG
         recent.append(best)
     return items
+
+
+def frame_background(style, side):
+    seed = int(style.get("recipe", {}).get("seed", 1))
+    return frames.BACKGROUNDS[(side + seed) % len(frames.BACKGROUNDS)]
 
 
 def layout_items(tl):
@@ -389,8 +412,16 @@ def caption_items(words, style, mode):
     return items
 
 
+def card_title(title):
+    """the title card shows the video's own title, not the channel suffix or notes ("... | Neville Goddard (v6 test)")"""
+    t = re.sub(r"\s*[\(\[][^\)\]]*[\)\]]\s*$", "", str(title)).strip()   # a trailing (note) or [note]
+    head = t.split("|")[0].strip()                                         # "... | Channel or series name"
+    return head or t
+
+
 def card_items(tl, style, title, intro, chapters):
     items = []
+    title = card_title(title)
     if intro and title:
         items.append({"kind": "title", "text": title, "sub": style.get("intro", {}).get("sub", ""), "start": 0.0,
                       "dur": min(style.get("intro", {}).get("dur", 3.6), tl["duration"] * 0.3)})
@@ -676,7 +707,7 @@ def layout_graph(s, layout, srcs, style, tin, tout):
                    f"[bk{k_}][p{k_}]overlay={kit['px']}:{kit['py']}:format=auto,"
                    f"rotate={ang * math.pi / 180:.4f}:c=none:ow=iw:oh=ih[cd{k_}]"]
             n += 1
-            t0 = 0.15 + 0.45 * k_
+            t0 = 0.02 + 0.4 * k_   # the first print lands at once (V0010: an empty background for a moment)
             e = f"pow(1-min(max(t-{t0},0)/0.55,1),3)"
             fc.append(f"[{cur}][cd{k_}]overlay=x='{x - frames.M}':y='{y - frames.M}-{H}*{e}':eval=frame:format=auto"
                       f":enable='gte(t,{t0})'[cl{k_}]")
@@ -690,12 +721,14 @@ def layout_graph(s, layout, srcs, style, tin, tout):
         seed = int(style.get("recipe", {}).get("seed", 1))
         fw, fh = (1100, 620) if fst in ("polaroid", "film", "stack", "taped", "torn") else (1180, 664)
         kit = frames.frame_kit(fst, fw, fh, style["gfx"], seed + side, s["fxdir"], s.get("caption", ""))
-        bgk = frames.BACKGROUNDS[(side + seed) % len(frames.BACKGROUNDS)]
+        bgk = frame_background(style, side)
         bgp = frames.background(bgk, style["gfx"], s["fxdir"], seed + side)
         entry = frames.ENTRIES[(side * 3 + seed) % len(frames.ENTRIES)]
         left = side % 2 == 0
         x0 = 90 - kit["px"] if left else W - 90 - fw - kit["px"]
         y0 = (H - (kit["ch"] - 2 * frames.M)) // 2 - frames.M - 6
+        if s.get("captions_on"):   # the print (and a polaroid's caption) stays above the caption line (V0010)
+            y0 = max(24 - frames.M, min(y0, H - 215 - kit["ch"] + frames.M))
         n = len(srcs)
         fc = [labels[0] + f",{look}" + (",split=2[p1][p2]" if not bgp else "[p2]")]
         if bgp:
@@ -891,7 +924,8 @@ def shot_graph(s, src, info, style, tin, tout, overlays, srcs=None):
     fc = [",".join(chain) + "[b0]"]
     cur = "b0"
     if style.get("overlay") == "halation":   # a soft glow around the highlights, made at half size
-        fc.append(f"[b0]split[h1][h2];[h2]scale={W // 2}:{H // 2},curves=all='0/0 0.62/0 1/1',gblur=sigma=14,"
+        # in RGB: a screen blend on YUV planes lifts U and V too and turned V0010 magenta from end to end
+        fc.append(f"[b0]format=gbrp,split[h1][h2];[h2]scale={W // 2}:{H // 2},curves=all='0/0 0.62/0 1/1',gblur=sigma=14,"
                   f"scale={W}:{H}[hb];[h1][hb]blend=all_mode=screen:all_opacity=0.32[b0h]")
         cur = "b0h"
     for i, (lst, x, y, off, is_leak) in enumerate(overlays, 1):
@@ -935,6 +969,7 @@ def main(a):
                           "caption": card_.get("caption") or card_.get("kicker") or "",
                           "frame_style": card_.get("frame") if card_.get("frame") in frames.STYLES else None,
                           "fxdir": str(rdir / "frames"), "letterbox": bool(sc.get("letterbox")),
+                          "captions_on": captions in ("kinetic", "full"),
                           "kinetic_bg": ("dark", "paper", "gradient")[(k + int(style.get("recipe", {}).get("seed", 0))) % 3]})
             if lay_ == "split":
                 ks = style.get("split_set") or list(frames.SPLITS)
@@ -993,6 +1028,12 @@ def main(a):
                 cap = {"stat": 4.5, "list_item": 4.5}.get(li["kind"], 99)
                 li["dur"] = min(cap, end - li["start"]) if shot_end is None else end - li["start"]
     for li in lay_items:   # kinetic type: dark ink on a paper background
+        if li["kind"] == "split_labels" and captions in ("kinetic", "full"):
+            li["top"] = True    # V0010: the labels sat on the caption line
+        if li["kind"] == "panel":   # V0010: white title on a paper background
+            sh_ = next((x for x in shots if x["layout"] == "frame" and int(x["sid"][1:5]) == int(li["scene"])), None)
+            if sh_ and frame_background(style, sh_.get("side", 0)) == "paper":
+                li["ink"] = "paper"
         if li["kind"] == "kinetic":
             sh_ = next((x for x in shots if x["layout"] == "kinetic" and int(x["sid"][1:5]) == int(li["scene"])), None)
             li["ink"] = "paper" if sh_ and sh_.get("kinetic_bg") == "paper" else "dark"

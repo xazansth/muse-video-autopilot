@@ -30,6 +30,9 @@ LAYOUTS = {"full": None, "frame": 5.5, "split": 5.5, "stat": 4.5, "list": 4.5, "
            "map": 6.5, "chart": 7.0, "timeline": 9.0,   # map / chart / timeline: drawn by motion.py (headless browser)
            "kinetic": 6.0, "collage": 5.5}               # v6: a key sentence set as type; 3 pictures as prints
 GRAPHIC_LAYOUTS = ("map", "chart", "timeline", "kinetic")   # full-frame graphics: no footage needed
+# v6.0.1: the shortest scene each layout can play in (its animation plus reading time)
+LAYOUT_MIN = {"map": 5.0, "chart": 4.5, "timeline": 5.0, "bullets": 4.5, "quote": 3.5, "kinetic": 3.0,
+              "collage": 3.5, "frame": 3.0, "split": 3.0, "stat": 2.8, "list": 2.8}
 CARD_KEYS = {"stat": ("value", "label"), "list": ("n", "title"), "bullets": ("points",), "quote": ("text",),
              "frame": (), "split": (), "full": (), "map": (), "chart": ("title", "items", "source"), "timeline": ("events",),
              "kinetic": ("text",), "collage": ()}
@@ -434,6 +437,12 @@ def timeline(a):
     short = [o["id"] for o in out if o["dur"] < 1.2]
     if short:
         raise StepError("plan_check", f"scenes shorter than 1.2 s: {short[:10]} - merge them with a neighbour", retry=False)
+    # v6.0.1: a card needs its time (V0010: a map scene of 2 s showed the map and a pin, never the route)
+    tight = [f"scene {o['id']} ({o['layout']}, {o['dur']:.1f} s, needs {LAYOUT_MIN[o['layout']]} s)" for o in out
+             if o["dur"] < LAYOUT_MIN.get(o["layout"], 0)]
+    if tight:
+        raise StepError("plan_check", "layout scenes too short to read: " + "; ".join(tight[:8]) + ". Give the scene "
+                                      "more of the narration (merge with the next scene) or use another layout", retry=False)
     # rhythm: no long stretch of plain footage with nothing on screen
     marks = [0.0]
     for o in out:
