@@ -78,6 +78,15 @@ def styles():
         for f in var.get("fonts", []):
             if not (ASSETS_DIR / "fonts" / f["display"]).exists():
                 raise StepError("styles", f"{p.name}: variety font {f['display']} missing")
+        for tp in var.get("type_pairs", []):
+            for key in ("accent_font", "body_font"):
+                if not (ASSETS_DIR / "fonts" / tp[key]).exists():
+                    raise StepError("styles", f"{p.name}: type pair {tp['name']} font {tp[key]} missing")
+        import gfx
+        for ts in var.get("text_sets", []):
+            bad = [e for e in ts["effects"] if e not in gfx.KINDS]
+            if bad:
+                raise StepError("styles", f"{p.name}: text set {ts['name']} has unknown effects {bad}")
         for tr in var.get("transitions", []):
             bad = [t for pool in ("scene", "shot") for t, _ in tr[pool] if t not in KNOWN_TRANSITIONS]
             if bad:
@@ -112,7 +121,8 @@ def test_render():
         # recipe made the measured speed jump from 3.1 to 7.4 on the same machine)
         (job / "recipe.json").write_text(json.dumps({"seed": 1, "palettes": "ice", "fonts": "condensed", "grades": "neutral",
                                                      "transitions": "clean", "texture": "light", "text_kinds": "slide",
-                                                     "placement": "lower_left", "music_mood": 0}))
+                                                     "placement": "lower_left", "music_mood": 0, "pacing": "medium",
+                                                     "type_pairs": "editorial", "text_sets": "editorial"}))
         (job / "media.json").write_text(json.dumps({"shots": {"s0001_0": {"file": "s0001_0.jpg"},
                                                               "s0002_0": {"file": "s0002_0.src.mp4"},
                                                               "s0002_0b": {"file": "s0001_0.jpg"}}}))
@@ -127,6 +137,26 @@ def test_render():
                 or res.get("layouts", {}).get("split") != 1):
             raise StepError("selftest", f"test render is missing text, captions or sound effects: {res}")
         return {"seconds": round(took, 1), "render_speed": round(took / 12.0, 2)}
+
+
+def text_effects():
+    """every layered text effect (v5) draws without error, each with a different type pair (kept short: the
+    selftest runs before every scheduled run on a slow computer)"""
+    import common
+    import gfx
+    style = common.read_json(STYLES_DIR / "documentary.json")
+    var = style.get("variety", {})
+    effects = sorted({e for ts in var.get("text_sets", []) for e in ts["effects"]})
+    pairs = var.get("type_pairs", []) or [{"name": None}]
+    with tempfile.TemporaryDirectory() as d:
+        for i, e in enumerate(effects):
+            tp = pairs[i % len(pairs)]
+            st = common.apply_recipe(style, {"seed": 1, "type_pairs": tp["name"], "text_sets": "editorial",
+                                             "fonts": var["fonts"][i % len(var["fonts"])]["name"]})
+            gfx.render_item({"kind": e, "text": "Feel it as already true", "emph": "already", "start": 0,
+                             "dur": 0.5, "position": ["lower_left", "mid_right", "upper_center"][i % 3]},
+                            st["gfx"], Path(d) / e)
+    return {"effects": len(effects), "type_pairs": len(pairs)}
 
 
 def live(checks):
@@ -164,6 +194,7 @@ def main():
     check("styles", styles, checks)
     if checks["tools"]["ok"] and checks["styles"]["ok"]:
         check("render", test_render, checks)
+        check("text_effects", text_effects, checks)
     if a.live:
         live(checks)
     failed = [k for k, v in checks.items() if not v["ok"] and v.get("required", True)]

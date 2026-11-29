@@ -17,6 +17,7 @@ import hashlib
 import json
 import random
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -119,25 +120,118 @@ def fx_out(t, D, style):
 
 # ---------- text items ----------
 
-def keyword_items(tl, style, captions_on):
+class EffectRotation:
+    """the video's text effects in turn, shuffled, never the same one twice in a row (v5)"""
+
+    def __init__(self, effects, seed):
+        self.fx = [e for e in (effects or []) if e in gfx.KINDS] or ["slide_up"]
+        self.rnd = random.Random(seed)
+        self.last = []
+
+    def next(self):
+        pool = [e for e in self.fx if e not in self.last[-2:]] or self.fx
+        low = min(self.last.count(e) for e in pool)
+        e = self.rnd.choice([e for e in pool if self.last.count(e) == low])   # the least used of the set first
+        self.last.append(e)
+        return e
+
+
+def keyword_items(tl, style, captions_on, seed=0):
     items = []
     kmap = style.get("kind_map", {})
     pos_shift = captions_on
+    rot = EffectRotation(style.get("text_set"), seed)
+
+    def kind_for(tt):
+        k = kmap.get(tt or "keyword", kmap.get("keyword", "pop"))
+        return rot.next() if k == "auto" else k
     for sc in tl["scenes"]:
-        if not sc.get("pop_text") or sc.get("layout") in ("quote", "stat", "list", *GRAPHIC_LAYOUTS):
-            continue   # (a quote, stat or list card already says the scene's point: no second text)
+        texts = []
+        if sc.get("pop_text") and sc.get("layout") not in ("quote", "stat", "list", *GRAPHIC_LAYOUTS):
+            # (a quote, stat or list card already says the scene's point: no second text)
+            texts.append((sc.get("pop_t", sc["start"] + 0.25), sc["pop_text"], sc.get("text_type"), sc.get("emph", ""),
+                          sc.get("pop_sub", "")))
+        for x in sc.get("texts") or []:   # v5: up to 3 more key phrases per scene, each when it is said
+            texts.append((x["t"], x["text"], "keyword", x.get("emph", ""), ""))
+        texts.sort(key=lambda x: x[0])
         lay_end = sc["shots"][0]["end"] if sc.get("layout", "full") != "full" else sc["start"]
-        start = max(sc.get("pop_t", sc["start"] + 0.25), lay_end + 0.15)
-        if start > sc["end"] - 1.2:
-            continue   # the layout card already says it
-        kind = kmap.get(sc.get("text_type") or "keyword", kmap.get("keyword", "pop"))
-        dur = min(style["gfx"].get("show_s", 2.8) + (1.2 if kind == "quote" else 0), max(1.2, sc["end"] - start - 0.1))
-        it = {"kind": kind, "text": sc["pop_text"], "sub": sc.get("pop_sub", ""), "start": start, "dur": dur}
-        eff = (style["gfx"].get("positions", {}).get(kind) or gfx.DEFAULT_POS.get(kind)
-               or style["gfx"].get("position", "lower_left"))          # same rule gfx.render_item uses
-        if pos_shift and eff in ("lower_left", "lower_center", "bottom"):
-            it["position"] = "mid_left" if kind in ("lower_third", "typewriter", "date_stamp") else "upper_center"
-        items.append(it)
+        prev_end = -1.0
+        for t, text, tt, emph, sub in texts:
+            start = max(t, lay_end + 0.15, prev_end + 0.25)
+            if start > sc["end"] - 1.2:
+                continue   # the layout card already says it, or no room left in the scene
+            kind = kind_for(tt)
+            dur = min(style["gfx"].get("show_s", 2.8) + (1.2 if kind == "quote" else 0), max(1.2, sc["end"] - start - 0.1))
+            it = {"kind": kind, "text": text, "sub": sub, "start": start, "dur": dur, "emph": emph, "scene": sc["id"],
+                  "scene_end": sc["end"],
+                  "smart": kind in gfx.typefx.KINDS or kind in ("pop", "slide_up", "highlight")}
+            eff = (style["gfx"].get("positions", {}).get(kind) or gfx.DEFAULT_POS.get(kind)
+                   or style["gfx"].get("position", "lower_left"))          # same rule gfx.render_item uses
+            if pos_shift and eff in ("lower_left", "lower_center", "bottom"):
+                it["position"] = "mid_left" if kind in ("lower_third", "typewriter", "date_stamp") else "upper_center"
+            items.append(it)
+            prev_end = start + dur
+    return items
+
+
+# ---------- where text goes: the quieter part of the picture (v5) ----------
+# Found in V0006: almost every text sat lower-left, over faces and busy detail alike. Each key-word text
+# now looks at its shot's frame and takes the calmest of the allowed spots, avoiding the spot just used.
+SPOTS = {"lower_left": (0.05, 0.60, 0.52, 0.88), "lower_right": (0.48, 0.60, 0.95, 0.88),
+         "mid_left": (0.05, 0.42, 0.52, 0.72), "mid_right": (0.48, 0.42, 0.95, 0.72),
+         "upper_left": (0.05, 0.10, 0.52, 0.38), "upper_right": (0.48, 0.10, 0.95, 0.38),
+         "lower_center": (0.25, 0.62, 0.75, 0.88)}
+
+
+def _frame_gray(path, t, is_img):
+    """a 192x108 grey frame (PIL "L") of the media at t seconds (None if it can't be read). Pillow only:
+    numpy is not installed on every Muse computer."""
+    try:
+        from PIL import Image
+        if is_img:
+            return Image.open(path).convert("L").resize((192, 108))
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{max(0.0, t):.2f}", "-i", str(path), "-frames:v", "1",
+                              "-vf", "scale=192:108:force_original_aspect_ratio=increase,crop=192:108,format=gray",
+                              "-f", "rawvideo", "-"], capture_output=True, timeout=60).stdout
+        if len(raw) < 192 * 108:
+            return None
+        return Image.frombytes("L", (192, 108), raw[:192 * 108])
+    except Exception:
+        return None
+
+
+def place_text(items, shots, media, job, style, captions_on, cache):
+    from PIL import ImageFilter, ImageStat
+    default = style["gfx"].get("positions", {}).get("slide_up") or style["gfx"].get("position", "lower_left")
+    allowed = [k for k in SPOTS if not (captions_on and k.startswith("lower"))]
+    prev, recent = None, []
+    for it in items:
+        if not it.get("smart"):
+            continue
+        key = f"{it['scene']}:{it['start']:.2f}:{it['text']}"
+        if key in cache:
+            it["position"] = prev = cache[key]
+            continue
+        mid = it["start"] + min(1.0, it["dur"] / 2)
+        sh = next((x for x in shots if x["t0"] <= mid < x["t1"]), None)
+        g = None
+        if sh and sh["sid"] in media and sh["layout"] == "full":
+            f = job / "media" / media[sh["sid"]]["file"]
+            is_img = f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
+            g = _frame_gray(f, mid - sh["t0"] + 0.5, is_img)
+        if g is None:
+            continue
+        busy = g.filter(ImageFilter.FIND_EDGES)
+        best, best_s = None, None
+        for name in allowed:
+            x0, y0, x1, y1 = SPOTS[name]
+            box = (int(x0 * 192), int(y0 * 108), int(x1 * 192), int(y1 * 108))
+            score = ImageStat.Stat(busy.crop(box)).mean[0] + 0.15 * ImageStat.Stat(g.crop(box)).stddev[0]
+            score *= (1.18 if name == prev else 1.0) * (1 + 0.1 * recent[-4:].count(name)) * (0.95 if name == default else 1.0)
+            if best_s is None or score < best_s:
+                best, best_s = name, score
+        it["position"] = cache[key] = prev = best
+        recent.append(best)
     return items
 
 
@@ -656,9 +750,10 @@ def main(a):
     lay_items = layout_items(tl) if captions != "none" else []
     items = []
     if captions != "none":
-        scene_end = {round(sc["start"] + 0.25, 3): sc["end"] for sc in tl["scenes"]}
-        for it in keyword_items(tl, style, captions in ("kinetic", "full")):
-            end_scene = scene_end.get(round(it["start"], 3), it["start"] + it["dur"])
+        for it in keyword_items(tl, style, captions in ("kinetic", "full"), seed):
+            # (found in v5 testing: the end was looked up by "scene start + 0.25", so a text that began
+            # earlier, e.g. under the title card, got a negative length and was silently dropped)
+            end_scene = it.pop("scene_end")
             for c in cards + lay_items:
                 if it["start"] < c["start"] + c["dur"] and it["start"] + it["dur"] > c["start"]:
                     it["start"] = c["start"] + c["dur"] + 0.15
@@ -676,6 +771,10 @@ def main(a):
                 # keep the card's full time when the shot allows (found in testing: it was shortened to nothing)
                 cap = {"stat": 4.5, "list_item": 4.5}.get(li["kind"], 99)
                 li["dur"] = min(cap, end - li["start"]) if shot_end is None else end - li["start"]
+    pcache_p = rdir / "text_positions.json"
+    pcache = read_json(pcache_p, default={})
+    place_text(items, shots, media, job, style, captions in ("kinetic", "full"), pcache)
+    write_json(pcache_p, pcache)
     items += [li for li in lay_items if li["dur"] >= 1.5]
     items += cards
     if captions in ("kinetic", "full"):   # captions pause while a full-screen card is on screen
@@ -816,7 +915,14 @@ def main(a):
     return {"video": str(final), "duration": round(p["duration"], 2), "size_mb": round(final.stat().st_size / 1e6, 1),
             "shots": len(shots), "transitions": counts, "text_items": sum(1 for it in items if it["kind"] != "caption"),
             "layouts": {k: sum(1 for s in shots if s["layout"] == k) for k in sorted({s["layout"] for s in shots})},
-            "motion_fallbacks": MOTION_FALLBACKS,
+            "motion_fallbacks": MOTION_FALLBACKS, "pacing": tl.get("pacing", ""),
+            "text_effects": {k: sum(1 for it in items if it["kind"] == k) for k in sorted({it["kind"] for it in items})
+                             if k not in ("caption", "title", "chapter")},
+            "text_positions": {k: sum(1 for it in items if it.get("smart") and it.get("position") == k)
+                               for k in sorted({it.get("position") for it in items if it.get("smart") and it.get("position")})},
+            "text_on_screen": round(len({int(f) for it in items if it["kind"] != "caption"
+                                         for f in range(int(it["start"] * 2), int((it["start"] + it["dur"]) * 2))})
+                                    / max(1, p["duration"] * 2), 2),
             "treatments": {k: sum(1 for s in shots if s.get("treatment") == k) for k in sorted({s.get("treatment") or "-" for s in shots}) if k != "-"},
             "recipe": {k: v for k, v in (style.get("recipe") or {}).items() if k != "seed"},
             "caption_pages": sum(1 for it in items if it["kind"] == "caption"), "sfx_events": n_ev,

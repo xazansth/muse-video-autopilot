@@ -4,7 +4,8 @@
 The edit is planned **scene by scene like a documentary editor**: what the viewer sees, what appears on screen and exactly when. Every scene has one **layout** that fits what the narration is doing.
 
 ```json
-{"scenes": [
+{"pacing": "medium",
+ "scenes": [
   {"id": 1,
    "text": "In the winter of 2024, a magnitude 7.5 earthquake cut power to tens of thousands of homes on the Noto Peninsula.",
    "queries": ["Noto Peninsula earthquake damage", "Japan winter power outage"],
@@ -23,7 +24,9 @@ The edit is planned **scene by scene like a documentary editor**: what the viewe
 - `id`: 1, 2, 3 … in order.
 - `text`: the script's own words, split into scenes **in order, nothing skipped, nothing reworded** (97% coverage in order is required). Usually 1-2 sentences, at least 1.2 s of speech.
 - `queries`: 1-4 search phrases, the most specific first, each 2-5 words naming **something that can be filmed** (a place, object, person, action, era). Include the country or place whenever the line is about one ("Japanese kerosene heater", not "kerosene heater"). Bad: "the secret", "importance", "survival". Follow the style's `planner_hint`.
-- `shot_queries` (strongly recommended for scenes over 6 s): one query **per shot**, each showing a **different** thing (the object, then hands using it, then the room around it). Every shot searches its own query first, so neighbouring shots never get the same clips. A scene of `d` seconds has about `d / max_shot_s` shots (a layout scene: the layout shot, then the rest).
+- `pacing` (top level, optional): `calm`, `medium` or `punchy`. It sets how long shots stay (calm about 4 s, medium about 3.5 s, punchy about 2.7 s; plain footage never longer than 6.5 / 5.5 / 4.5 s). Left out, the video's recipe picks one at random. Set it from the topic when it matters: reflective, spiritual or emotional → `calm`; history, science, explainers → `medium`; countdowns, fast facts, high-energy → `punchy`.
+- `shot_queries` (strongly recommended for scenes over 5 s): one query **per shot**, each showing a **different** thing (the object, then hands using it, then the room around it). Every shot searches its own query first, so neighbouring shots never get the same clips. A scene of `d` seconds has about `d / 3.5` shots at medium pacing (a layout scene: the layout shot, then the rest). Cuts land on word starts, preferring the end of a sentence or phrase, and shot lengths vary on purpose.
+- `montage` (optional, true): the scene is cut fast (about 1.1-1.7 s a shot): for a list of examples, a run of everyday moments, an emotional peak. Give it `shot_queries` with one different picture per shot (6-10). About 1 montage per 1-2 minutes; never two in a row.
 - `layout`: how the scene is shown. Pick the one that fits what the line **does**:
 
   | layout | use it when the line… | `card` |
@@ -41,20 +44,25 @@ The edit is planned **scene by scene like a documentary editor**: what the viewe
 
   The layout holds for its first few seconds (stat 4.5 s, list 4.5, frame 5.5, split 5.5, quote: reading time, bullets: until the last point has been said + 2.5 s); a longer scene then continues with normal shots. Cards read once and leave: a card that sits for 8 s feels slow (found live).
 - `pop_text` + `text_type`: a short on-screen word for a `full` scene (`year`, `date`, `place`, `name` + `pop_sub` role, `number`, `keyword`, `fact`, `quote`). At most 6 words / 42 characters.
+- `emph` (recommended with pop_text): the 1-2 words of pop_text that carry the meaning (`"pop_text": "The state is simpler", "emph": "simpler"`). The text effects set them apart: another font and colour, a hand-drawn underline or circle, a marker stroke, a box. Left out, the longest non-filler word is used.
+- `texts` (optional): up to 3 more key phrases in the same scene, each `{text, at, emph}` (text ≤ 6 words, `at` = the words where it appears, copied from the scene's text). Use them in longer scenes so a key idea is on screen when it is said, roughly one text every 10-20 seconds across the video. Key words and facts rotate through the video's 6 text effects by themselves (`text_set` in recipe.json); never write effect names in the plan.
 - `at`: the exact words in the scene's text where the text or card should land (the moment they are spoken). If left out, the pop_text or card words are looked for in the text; else the scene start.
 - `chapter`: a chapter title (≤40 chars) on the first scene of a new part; videos over 6 min, every 3-5 min. Not on scene 1.
 - `treatment` (optional): the look of the scene's full-frame shots. Photos: `kenburns`, `lighttable` (a print on a desk: objects, documents, portraits), `archive_print` (sepia print: the past). Video: `plain`, `drift`, `tilt_shift` (aerials, cities from above), `newsreel` (black-and-white film: the past). Left empty, the renderer picks one that fits each shot from the video's recipe (an archive.org film gets newsreel, an aerial often tilt-shift). Use it where the story asks (the 1970s → archive_print or newsreel), not everywhere. A treatment for the other kind of media is translated, so the intent survives whichever picture is picked: archive_print on a video → newsreel, newsreel on a photo → archive_print, lighttable on a video → plain.
 - `visual`: optional per-scene override (`stock`, `archive`, `ai33_image`, `muse_image`, `muse_video`).
 
 **Rhythm rules** (the timeline check enforces the first):
-- Never more than **28 s** of plain footage with no text, card or layout. `plan.py timeline` lists any stretch that breaks this.
+- Never more than **20 s** with no text, card or layout (`pop_text` or `texts` count). `plan.py timeline` lists any stretch that breaks this. Measured on V0006: text was on screen only about a quarter of the time, with gaps of 30-60 s.
 - Use a **mix**: in a 10-20 minute video, aim for roughly 1 stat or list per minute, a frame or split every 1-2 minutes, bullets where the script lists things, and `full` scenes in between. Never the same non-full layout twice in a row.
 - A listicle title ("Japan's 7 inventions…") gets one `list` card per item, numbered in order.
 - Each video must look made for **its** story: the cards carry its facts and names, not generic words.
 - Follow the style's `layout_hint` for which layouts suit it.
 - `map`, `chart` and `timeline` are drawn in a headless browser (`motion.py`, about 1 minute each on Muse): use them where they carry the story, about 1 per 2-3 minutes, not as decoration. They need no footage (fetch skips them). If the browser can't run, the render shows the same facts as a plain card and lists the scene in `motion_fallbacks`.
 
-If `plan.py timeline` fails, it says exactly why. Fix plan.json and run it again (max 3 times).
+If `plan.py timeline` fails, it says exactly why. Fix plan.json and run it again (max 3 times). Its report also shows the pacing: `avg_shot_s`, `longest_shot_s`, `fewest_cuts_in_a_minute`, `montage_scenes`, `text_items`, and `plain_shots_over_cap` (should be empty). Log them.
+
+## Text on screen (v5)
+Every video draws, with its recipe: a **type pair** (the display font plus an accent font for emphasised words and a body font for small labels: editorial serif italic, handwriting, marker, mono, elegant italic, classic italic, heavy sans) and a **text set** of 6 layered effects from: word_stagger, mask_rise, tracking_in, bar_reveal, outline_stack, underline_draw, circle_draw, glow_type, big_small, box_stack, brush_marker, highlight, pop, slide_up. Key words and facts rotate through the set (the least used first, never the same twice in a row). Each text is placed in the calmest part of its shot's picture (left, right, upper or lower, not where the picture is busy) and not in the same spot as the text before. Years, dates, places and names keep their stamp / lower-third look. The render report lists `text_effects`, `text_positions` and `text_on_screen` (aim: 0.35-0.5).
 
 ## Footage: candidates → Muse ranks → fetch
 Always pass `--sources <the row's Sources>` when it is set (see sheet-schema.md).
