@@ -23,6 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fx  # noqa: E402
+import motion  # noqa: E402
 import gfx  # noqa: E402
 from common import ASSETS_DIR, StepError, load_style, log, main_wrap, need_tool, probe, read_json, run, write_json  # noqa: E402
 
@@ -31,6 +32,7 @@ W, H = 1920, 1080
 ENC = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-pix_fmt", "yuv420p", "-r", str(FPS), "-g", "60",
        "-maxrate", "10M", "-bufsize", "20M"]
 STRONG = {"whip", "zoom_punch", "flash", "glitch", "film_burn"}
+GRAPHIC_LAYOUTS = ("map", "chart", "timeline")   # full-frame motion graphics (motion.py), no footage
 
 
 # ---------- look ----------
@@ -120,7 +122,7 @@ def keyword_items(tl, style, captions_on):
     kmap = style.get("kind_map", {})
     pos_shift = captions_on
     for sc in tl["scenes"]:
-        if not sc.get("pop_text") or sc.get("layout") in ("quote", "stat", "list"):
+        if not sc.get("pop_text") or sc.get("layout") in ("quote", "stat", "list", *GRAPHIC_LAYOUTS):
             continue   # (a quote, stat or list card already says the scene's point: no second text)
         lay_end = sc["shots"][0]["end"] if sc.get("layout", "full") != "full" else sc["start"]
         start = max(sc.get("pop_t", sc["start"] + 0.25), lay_end + 0.15)
@@ -165,9 +167,43 @@ def layout_items(tl):
                           "sub": c.get("sub", ""), "side": "right" if side % 2 == 0 else "left"})
         elif lay == "split" and (c.get("left") or c.get("right")):
             items.append({**base, "kind": "split_labels", "left": c.get("left", ""), "right": c.get("right", "")})
+        elif lay in GRAPHIC_LAYOUTS:   # owns the whole shot, from its first frame
+            card = {k: v for k, v in c.items() if k not in ("at", "times")}
+            if lay == "timeline" and c.get("times"):
+                card["times"] = [round(max(0.3, t - sh["start"]), 3) for t in c["times"]]
+            items.append({"kind": "motion", "template": lay, "card": card, "start": sh["start"],
+                          "dur": sh["end"] - sh["start"], "scene": sc["id"]})
         if lay == "frame":
             side += 1
     return items
+
+
+MOTION_FALLBACKS = []
+
+
+def motion_item(it, g, rdir, work):
+    """a map / chart / timeline drawn in the browser; if that can't run here, the same facts as a plain card"""
+    theme = {"accent": g.get("accent", "#4CC9F0"), "dark": g.get("stamp_box", {}).get("color", "#0A1A2F"),
+             "soft": g.get("lower_third", {}).get("sub_color", "#9BE3FF"), "display": g.get("font", "Oswald.ttf"),
+             "body": "Inter.ttf", "uppercase": g.get("uppercase", True)}
+    key = hashlib.md5(json.dumps([it, theme], sort_keys=True, default=str).encode()).hexdigest()[:10]
+    d = rdir / "motion" / f"{it['template']}_{key}"
+    try:
+        lst = motion.render(it["template"], it["card"], theme, it["dur"], d, work)
+        return {"list": str(lst), "x": 0, "y": 0, "start": it["start"], "dur": it["dur"]}
+    except StepError as e:
+        log(f"motion graphic unavailable ({e.msg}) - using a plain card for scene {it['scene']}")
+        MOTION_FALLBACKS.append(it["scene"])
+        c = it["card"]
+        if it["template"] == "map":
+            pts = [p["name"] for p in c.get("places", [])] or [c.get("country", "")]
+        elif it["template"] == "chart":
+            pts = [f"{x['label']}: {x['value']:,}" for x in c.get("items", [])]
+        else:
+            pts = [f"{x['year']}  {x.get('label', '')}" for x in c.get("events", [])]
+        fb = {"kind": "bullets", "text": c.get("title") or c.get("country", ""), "points": [p for p in pts if p][:4],
+              "start": it["start"] + 0.15, "dur": max(1.0, it["dur"] - 0.25)}
+        return gfx.render_item(fb, g, rdir / "gfx" / f"fallback_{key}")
 
 
 def word_times(job, tl):
@@ -244,15 +280,16 @@ def card_items(tl, style, title, intro, chapters):
 # ---------- sound effects ----------
 
 TEXT_SFX = {"pop": "pop", "slide_up": "swipe", "highlight": "swipe", "typewriter": "type", "date_stamp": "type",
-            "lower_third": "swipe", "counter": "tick", "quote": "paper", "title": "riser", "chapter": "hit_soft"}
+            "lower_third": "swipe", "counter": "tick", "quote": "paper", "title": "riser", "chapter": "hit_soft",
+            "motion": "whoosh_soft"}
 TRANS_SFX = {"whip": "whoosh", "zoom_punch": "hit", "flash": "flash", "glitch": "glitch",
              "light_leak": "whoosh_soft", "film_burn": "whoosh_soft", "fade": None, "cut": None}
 
 
 SFX_DENSITY = {   # found live (V0004): 31 sounds in 3:22 felt busy and cheap. Default "low".
-    "low": {"gap": 6.0, "scene_only": True, "text": {"title", "chapter", "list_item", "stat"}},
+    "low": {"gap": 6.0, "scene_only": True, "text": {"title", "chapter", "list_item", "stat", "motion"}},
     "medium": {"gap": 3.0, "scene_only": True, "text": {"title", "chapter", "list_item", "stat", "bullets", "quote",
-                                                         "lower_third", "date_stamp", "counter", "panel", "split_labels"}},
+                                                         "lower_third", "date_stamp", "counter", "panel", "split_labels", "motion"}},
     "high": {"gap": 0.2, "scene_only": False, "text": None},
 }
 
@@ -450,6 +487,17 @@ def shot_graph(s, src, info, style, tin, tout, overlays, srcs=None):
     N = s["frames"]
     D = N / FPS
     mo = style["motion"]
+    if s.get("layout") in GRAPHIC_LAYOUTS:
+        inp, cur = [], "b0"
+        fc = [f"color=c=0x0a0a0c:s={W}x{H}:r={FPS}:d={D + 0.2:.3f},setsar=1[b0]"]
+        for i, (lst, x, y, off, is_leak) in enumerate(overlays):
+            inp += ["-f", "concat", "-safe", "0", "-i", str(lst)]
+            sc = f",scale={W}:{H}" if is_leak else ""
+            fc.append(f"[{i}:v]format=rgba{sc},setpts=PTS-STARTPTS+({off:.4f})/TB[o{i}]")
+            fc.append(f"[{cur}][o{i}]overlay=x={x}:y={y}:eof_action=pass:format=auto[c{i}]")
+            cur = f"c{i}"
+        fc.append(f"[{cur}]" + ",".join(["null"] + fx_in(tin, style) + fx_out(tout, D, style)) + ",format=yuv420p[v]")
+        return inp, ";".join(fc)
     still = info["is_image"] or not info["duration"]
     punch = tin == "zoom_punch"
     if s.get("layout", "full") != "full":
@@ -539,7 +587,7 @@ def main(a):
     for sc in tl["scenes"]:
         for j, sh in enumerate(sc["shots"]):
             sid = f"s{int(sc['id']):04d}_{j}"
-            if sid not in media:
+            if sid not in media and sh.get("layout", "full") not in GRAPHIC_LAYOUTS:
                 raise StepError("render", f"no media for shot {sid}: run fetch_media.py first", retry=False)
             f0, f1 = round(sh["start"] * FPS), round(sh["end"] * FPS)
             shots.append({"sid": sid, "frames": f1 - f0, "k": k, "t0": f0 / FPS, "t1": f1 / FPS, "scene_start": j == 0,
@@ -608,6 +656,9 @@ def main(a):
             g2 = dict(gstyle)
             g2["caption"] = {**gstyle.get("caption", {}), "hl_color": gstyle.get("caption", {}).get("color", "#FFFFFF"),
                              "hl_box": None, "dim_future": False}
+        if it["kind"] == "motion":
+            rendered.append(motion_item(it, gstyle, rdir, work))
+            continue
         key = hashlib.md5(json.dumps([it, g2], sort_keys=True, default=str).encode()).hexdigest()[:10]
         d = rdir / "gfx" / f"{i:04d}_{it['kind']}_{key}"
         if (d / "list.ffconcat").exists() and (d / "pos.json").exists():   # drawn in an earlier run
@@ -630,9 +681,12 @@ def main(a):
     for i, s in enumerate(shots):
         tin = trans[i - 1] if i > 0 else ("fade" if not a.title else "cut")
         tout = trans[i] if i < len(shots) - 1 else "fade"
-        src = (job / "media" / media[s["sid"]]["file"]).resolve()
-        info = probe(src)
-        if info["is_image"] or not info["duration"]:
+        if s["layout"] in GRAPHIC_LAYOUTS:
+            src, info = None, None
+        else:
+            src = (job / "media" / media[s["sid"]]["file"]).resolve()
+            info = probe(src)
+        if info and (info["is_image"] or not info["duration"]):
             src = prep_image(src, job / "media" / f"{s['sid']}.prep.jpg")
             if s.get("treatment") in ("lighttable", "archive_print"):
                 src = bake_still(src, job / "media" / f"{s['sid']}.{s['treatment']}.jpg", s["treatment"], s["k"])
@@ -648,7 +702,7 @@ def main(a):
             if r["start"] < s["t1"] and r["start"] + r["dur"] > s["t0"]:
                 overlays.append((r["list"], r["x"], r["y"], r["start"] - s["t0"], False))
         srcs = None
-        if s["layout"] != "full":
+        if s["layout"] != "full" and s["layout"] not in GRAPHIC_LAYOUTS:
             srcs = [(src, info)]
             if s["layout"] == "split" and (s["sid"] + "b") in media:
                 src_b = (job / "media" / media[s["sid"] + "b"]["file"]).resolve()
@@ -660,8 +714,8 @@ def main(a):
         seg_list.append(seg)
         cmd = ["ffmpeg", "-y", "-v", "error", *inp, "-filter_complex", fcg, "-map", "[v]", "-frames:v", str(s["frames"]),
                "-an", "-dn", "-sn", "-map_metadata", "-1", *ENC, str(seg)]
-        st = src.stat()
-        h = hashlib.md5(json.dumps([cmd, st.st_size, int(st.st_mtime)]).encode()).hexdigest()
+        st = src.stat() if src else None
+        h = hashlib.md5(json.dumps([cmd, st.st_size if st else 0, int(st.st_mtime) if st else 0]).encode()).hexdigest()
         ok = Path(str(seg) + ".ok")
         if ok.exists() and seg.exists() and ok.read_text().strip() == h:
             continue
@@ -729,6 +783,7 @@ def main(a):
     return {"video": str(final), "duration": round(p["duration"], 2), "size_mb": round(final.stat().st_size / 1e6, 1),
             "shots": len(shots), "transitions": counts, "text_items": sum(1 for it in items if it["kind"] != "caption"),
             "layouts": {k: sum(1 for s in shots if s["layout"] == k) for k in sorted({s["layout"] for s in shots})},
+            "motion_fallbacks": MOTION_FALLBACKS,
             "treatments": {k: sum(1 for s in shots if s.get("treatment") == k) for k in sorted({s.get("treatment") or "-" for s in shots}) if k != "-"},
             "recipe": {k: v for k, v in (style.get("recipe") or {}).items() if k != "seed"},
             "caption_pages": sum(1 for it in items if it["kind"] == "caption"), "sfx_events": n_ev,

@@ -51,6 +51,7 @@ import creds  # noqa: E402
 from common import ASSETS_DIR, StepError, download, http, load_style, log, main_wrap, probe, read_json, run, write_json  # noqa: E402
 
 MIN_W = 1280
+GRAPHIC_LAYOUTS = ("map", "chart", "timeline")   # (as in plan.py) drawn by motion.py, no footage
 ALLOWED_WIKI = re.compile(r"^(public domain|pd\b|pd-|cc0|cc[ -]by(?:[ -]sa)?[ -]?\d|cc[ -]by(?:[ -]sa)?$)", re.I)
 CACHE = {}
 DISABLED = {}          # source -> time it may be used again (after a rate limit)
@@ -427,7 +428,7 @@ def mode_candidates(a):
     table = read_json(job / "candidates.json", default={}) if requery is not None else {}
     used, rows, recent = set(), [], []
     for sh in shots:
-        if sh["mode"] in ("muse_image", "muse_video", "ai33_image"):
+        if sh["mode"] in ("muse_image", "muse_video", "ai33_image") or sh["layout"] in GRAPHIC_LAYOUTS:
             continue
         offered = table.get(sh["sid"], [])
         near = {cid for ids in recent[-6:] for cid in ids}   # the last 6 shots' candidates
@@ -642,6 +643,8 @@ def mode_fetch(a):
     needs_muse, failed, reused, from_picks, auto_filled, shoot_skips = [], [], 0, 0, [], []
     for sh in shots:
         sid, sc, mode = sh["sid"], sh["scene"], sh["mode"]
+        if sh["layout"] in GRAPHIC_LAYOUTS:   # a map / chart / timeline is drawn, not filmed
+            continue
         have = existing(media_dir, sid)
         if have:
             manifest["shots"].setdefault(sid, {"file": have.name, "source": "existing"})

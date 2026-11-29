@@ -39,18 +39,19 @@ Reference files: read them when you reach their step.
    Send the secure setup links. Don't continue until `custom.ai33` exists. Scripts use them through `dynamic_credentials` (`add_surrogate_to_request` for headers, `url_with_surrogate_query_param` for Pixabay). Check that `scripts/creds.py` matches the helper's signatures.
 3. **Version.** `python3 $SKILL_DIR/scripts/update.py apply`, so the newest version is installed and `VERSION` is written.
 4. **Selftest.** `python3 $SKILL_DIR/scripts/selftest.py --live`. All required checks must pass. Keep `render_speed`.
-5. **Sound library.** `python3 $SKILL_DIR/scripts/ai33.py sfx-library --work ~/workspace/video-autopilot` (made once; sounds that fail fall back to the built-in ones).
-6. **Drive.** Folder `Muse Video Autopilot` with subfolders `Output` and `Music` (search first; reuse if present).
-7. **Sheet.** Create the spreadsheet named in `sheet_schema.json` inside that folder, exactly as the JSON defines it:
+5. **Motion graphics.** `python3 $SKILL_DIR/scripts/motion.py setup` installs Node packages and a headless Chrome into `$WORK/tools/motion` (kept across restarts) and renders a 1-second test. If it fails, report the error; videos still render (map/chart/timeline scenes become plain cards).
+6. **Sound library.** `python3 $SKILL_DIR/scripts/ai33.py sfx-library --work ~/workspace/video-autopilot` (made once; sounds that fail fall back to the built-in ones).
+7. **Drive.** Folder `Muse Video Autopilot` with subfolders `Output` and `Music` (search first; reuse if present).
+8. **Sheet.** Create the spreadsheet named in `sheet_schema.json` inside that folder, exactly as the JSON defines it:
    - all tabs, header rows bold and frozen, dropdowns
    - every Settings row with its default and help, plus `output_folder`, `music_folder`, `render_speed`, `skill_version`
    - Styles rows from `styles/*.json` (`name`, `label`, `description`)
    - one example row in `Videos`: Title `The Discovery of Tutankhamun's Tomb`, Minutes `2`, Status `SKIP`
    Read it back to verify.
-8. **Voice.** Ask for the AI33 voice ID, or list voices (`GET /v3/voices?provider=elevenlabs&language=English`) for the user to pick. Check it with `ai33.py preflight --voice <id>`, then write it to `Settings.voice_id`.
-9. **Save** `$WORK/config.json`: `{"sheet_id", "sheet_url", "output_folder_id", "music_folder_id"}`.
-10. **Schedule** two daily tasks in the user's timezone, at 06:00 and 18:00, body: `Follow ~/workspace/custom-skills/muse_video_autopilot/SKILL.md in Run mode. Do not ask questions.` (no duplicates). If the user asked to test first, skip this step until they approve.
-11. **Tell the user** the sheet link, the folder link and the schedule, and that adding titles is all they need to do.
+9. **Voice.** Ask for the AI33 voice ID, or list voices (`GET /v3/voices?provider=elevenlabs&language=English`) for the user to pick. Check it with `ai33.py preflight --voice <id>`, then write it to `Settings.voice_id`.
+10. **Save** `$WORK/config.json`: `{"sheet_id", "sheet_url", "output_folder_id", "music_folder_id"}`.
+11. **Schedule** two daily tasks in the user's timezone, at 06:00 and 18:00, body: `Follow ~/workspace/custom-skills/muse_video_autopilot/SKILL.md in Run mode. Do not ask questions.` (no duplicates). If the user asked to test first, skip this step until they approve.
+12. **Tell the user** the sheet link, the folder link and the schedule, and that adding titles is all they need to do.
 
 ---
 

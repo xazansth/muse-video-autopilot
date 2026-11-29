@@ -35,6 +35,9 @@ The edit is planned **scene by scene like a documentary editor**: what the viewe
   | `frame` | introduces a specific object, person or place to look at closely (picture framed, text beside it) | `kicker`, `title`, `sub` |
   | `split` | compares two things (then/now, Japan/America, with/without) | `left`, `right` labels; in picks.json `pick` fills the **left** half and `pick2` the **right** half |
   | `quote` | quotes a real, sourced person | `text` (≤160), `who` |
+  | `map` | names places, a journey or where something happened (an animated map: zooms in, lights the country, drops pins, optional route) | `title`, `country` (English name, e.g. "Japan") and/or `places`: up to 6 `{name, lat, lon}` with **real coordinates**, `route`: true to draw a line through the places in order |
+  | `chart` | compares 2-6 sourced figures (animated bars) | `title`, `unit`, `items`: 2-6 `{label, value}` (numbers from sources.md), `source` (required) |
+  | `timeline` | walks through dates (an animated timeline) | `title`, `events`: 2-6 `{year, label}`; `at`: one phrase per event so each appears when it is said |
 
   The layout holds for its first few seconds (stat 4.5 s, list 4.5, frame 5.5, split 5.5, quote: reading time, bullets: until the last point has been said + 2.5 s); a longer scene then continues with normal shots. Cards read once and leave: a card that sits for 8 s feels slow (found live).
 - `pop_text` + `text_type`: a short on-screen word for a `full` scene (`year`, `date`, `place`, `name` + `pop_sub` role, `number`, `keyword`, `fact`, `quote`). At most 6 words / 42 characters.
@@ -49,6 +52,7 @@ The edit is planned **scene by scene like a documentary editor**: what the viewe
 - A listicle title ("Japan's 7 inventions…") gets one `list` card per item, numbered in order.
 - Each video must look made for **its** story: the cards carry its facts and names, not generic words.
 - Follow the style's `layout_hint` for which layouts suit it.
+- `map`, `chart` and `timeline` are drawn in a headless browser (`motion.py`, about 1 minute each on Muse): use them where they carry the story, about 1 per 2-3 minutes, not as decoration. They need no footage (fetch skips them). If the browser can't run, the render shows the same facts as a plain card and lists the scene in `motion_fallbacks`.
 
 If `plan.py timeline` fails, it says exactly why. Fix plan.json and run it again (max 3 times).
 

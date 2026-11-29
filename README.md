@@ -23,7 +23,7 @@ There is one style, `documentary`. Every video gets its own **recipe**, picked a
 - a colour palette (8), a font pairing (6), a colour grade (7), a transition mix (5), a texture (3), text animations (4), text placement (3) and a music mood (5): over 300,000 combinations
 - a **treatment for every shot**, chosen by what the shot is: plain or drifting video, Ken Burns on photos, a photo print on a **light table**, an **archive print**, **newsreel** film for archive footage, **tilt-shift** for aerials
 
-Muse also picks a **layout per scene** from what the narration says (stat, numbered list, bullets, framed picture, split screen, quote), so even two videos with the same recipe cut differently. Muse can set any scene's treatment in its plan, and any recipe entry can be changed in `recipe.json` before the render. The old style names (`history_documentary`, `true_crime_mystery`…) still work: they mean `documentary`, leaning to the matching look.
+Muse also picks a **layout per scene** from what the narration says (stat, numbered list, bullets, framed picture, split screen, quote, and three **motion graphics drawn in a headless browser**: an animated **map** that flies in, lights the country, drops pins and draws a route; an animated **chart**; an animated **timeline**), so even two videos with the same recipe cut differently. Muse can set any scene's treatment in its plan, and any recipe entry can be changed in `recipe.json` before the render. The old style names (`history_documentary`, `true_crime_mystery`…) still work: they mean `documentary`, leaning to the matching look.
 
 Shot treatments are our own ffmpeg work. Some of the ideas (light table, newsreel, tilt-shift, archive print) were inspired by the film styles in [Lemo-Opuscar](https://github.com/lemomo-ai/lemo-opuscar) by Lemomo (LemoLab); none of its code or docs is copied.
 
@@ -61,11 +61,12 @@ To redo a video, set its Status to `REDO`. To skip one, set it to `SKIP`.
 muse_video_autopilot/
   SKILL.md            what Muse follows (Setup / Run / Status / Update)
   skill.yaml
-  scripts/            ai33.py  plan.py  fetch_media.py  links.py  render.py  gfx.py  fx.py  review_sheet.py  update.py  selftest.py  common.py  creds.py
+  scripts/            ai33.py  plan.py  fetch_media.py  links.py  render.py  gfx.py  fx.py  motion.py  review_sheet.py  update.py  selftest.py  common.py  creds.py
+  motion/             render.mjs (Node + Puppeteer) and our HTML designs for map / chart / timeline; packages install into the work folder
   styles/             one JSON per style
   references/         sheet schema (json + md), script guide, pipeline rules, AI33 API, troubleshooting
   assets/fonts/       open-licence fonts (OFL / Apache 2.0, licences included)
 ```
 
 ## Licence
-MIT. Fonts keep their own licences (in `assets/fonts/`).
+MIT. Fonts keep their own licences (in `assets/fonts/`). Installed at setup, not included: Puppeteer (Apache-2.0), d3-geo, d3-array, topojson-client and world-atlas (ISC); map data from Natural Earth (public domain).

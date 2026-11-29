@@ -25,9 +25,11 @@ from common import StepError, load_style, main_wrap, probe, read_json, write_jso
 WPM = 150
 TEXT_TYPES = ("year", "date", "place", "name", "number", "keyword", "fact", "quote")
 # scene layouts (v3 "story engine"): how the scene is shown, not just what footage plays
-LAYOUTS = {"full": None, "frame": 5.5, "split": 5.5, "stat": 4.5, "list": 4.5, "bullets": 12.0, "quote": 7.0}
+LAYOUTS = {"full": None, "frame": 5.5, "split": 5.5, "stat": 4.5, "list": 4.5, "bullets": 12.0, "quote": 7.0,
+           "map": 6.5, "chart": 7.0, "timeline": 9.0}   # map / chart / timeline: drawn by motion.py (headless browser)
+GRAPHIC_LAYOUTS = ("map", "chart", "timeline")   # full-frame graphics: no footage needed
 CARD_KEYS = {"stat": ("value", "label"), "list": ("n", "title"), "bullets": ("points",), "quote": ("text",),
-             "frame": (), "split": (), "full": ()}
+             "frame": (), "split": (), "full": (), "map": (), "chart": ("title", "items", "source"), "timeline": ("events",)}
 MAX_PLAIN_S = 28.0   # longest stretch with no text, card or layout (found live: 34 text items in 16 min felt empty)
 BAD_PATTERNS = [
     (r"^\s{0,3}#{1,6}\s", "markdown heading"),
@@ -227,6 +229,25 @@ def timeline(a):
                 problems.append(f"scene {sid}: stat value max 14 chars, label max 40")
             if lay == "list" and len(str(card.get("title", ""))) > 26:
                 problems.append(f"scene {sid}: list title max 26 chars")
+            if lay == "map":
+                pl = card.get("places") or []
+                ok = isinstance(pl, list) and len(pl) <= 6 and all(
+                    isinstance(x, dict) and x.get("name") and isinstance(x.get("lat"), (int, float)) and isinstance(x.get("lon"), (int, float))
+                    and -90 <= x["lat"] <= 90 and -180 <= x["lon"] <= 180 for x in pl)
+                if not ok or not (pl or card.get("country")):
+                    problems.append(f"scene {sid}: map needs card.country (e.g. 'Japan') and/or card.places = up to 6 "
+                                    f"{{name, lat, lon}} with real coordinates")
+            if lay == "chart":
+                it = card.get("items") or []
+                if not (isinstance(it, list) and 2 <= len(it) <= 6 and all(isinstance(x, dict) and x.get("label") and
+                                                                        isinstance(x.get("value"), (int, float)) for x in it)):
+                    problems.append(f"scene {sid}: chart needs 2-6 items of {{label, value (a number)}}")
+            if lay == "timeline":
+                ev = card.get("events") or []
+                if not (isinstance(ev, list) and 2 <= len(ev) <= 6 and all(isinstance(x, dict) and x.get("year") for x in ev)):
+                    problems.append(f"scene {sid}: timeline needs 2-6 events of {{year, label}}")
+                if card.get("at") and (not isinstance(card["at"], list) or len(card["at"]) != len(ev)):
+                    problems.append(f"scene {sid}: timeline card.at needs one phrase per event")
             if lay == "quote" and len(str(card.get("text", ""))) > 160:
                 problems.append(f"scene {sid}: quote max 160 chars")
         if s.get("at") and not phrase_index(words(str(s.get("text", ""))), str(s["at"])) is not None:
@@ -253,12 +274,15 @@ def timeline(a):
         pop_t = at(pts, w - n + anchor_offset(s["text"], s))
         # a layout scene opens with one held shot (the card needs time to read); the rest is cut normally
         hold = LAYOUTS[lay]
-        if lay == "bullets":   # until the last point has been said and read, no longer
+        if lay in ("bullets", "timeline"):   # until the last point / event has been said and read, no longer
             sw = words(s["text"])
             idx = [phrase_index(sw, str(ph)) for ph in ((s.get("card") or {}).get("at") or [])]
             idx = [i for i in idx if i is not None]
             last = at(pts, w - n + max(idx)) - start if idx else 0.0
-            hold = min(12.0, max(5.0, last + 2.5)) if idx else 8.0
+            n_items = len((s.get("card") or {}).get("points" if lay == "bullets" else "events") or [])
+            hold = min(12.0, max(5.0, last + 2.5)) if idx else (8.0 if lay == "bullets" else min(10.0, 2.4 + 0.9 * n_items))
+        if lay == "chart":
+            hold = min(8.0, 3.2 + 0.35 * len((s.get("card") or {}).get("items") or []))
         if lay == "quote":     # reading time: about 3 words a second, plus the attribution
             hold = min(9.0, max(4.0, len(str((s.get("card") or {}).get("text", "")).split()) / 3 + 2.0))
         if hold and s.get("chapter"):   # a chapter card plays first: the layout's card comes after it
@@ -291,7 +315,7 @@ def timeline(a):
                     "visual": s.get("visual") or "", "treatment": s.get("treatment") or "", "layout": lay, "card": s.get("card") or {},
                     "pop_t": round(min(max(pop_t, start), end - 0.8), 3), "shots": shots})
         card = out[-1]["card"]
-        if lay == "bullets" and isinstance(card.get("at"), list):   # each point appears when it is said
+        if lay in ("bullets", "timeline") and isinstance(card.get("at"), list):   # each point appears when it is said
             sw = words(s["text"])
             card["times"] = [round(at(pts, w - n + phrase_index(sw, ph)), 3) if phrase_index(sw, str(ph)) is not None
                              else None for ph in card["at"]]
