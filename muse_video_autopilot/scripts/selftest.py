@@ -106,7 +106,13 @@ def test_render():
              "pop_text": "", "text_type": "", "pop_sub": "", "chapter": "", "visual": "",
              "layout": "split", "card": {"left": "Before", "right": "After"}, "pop_t": 6.5,
              "shots": [{"start": 6, "end": 12, "dur": 6, "layout": "split"}]}]}
+        tl["scenes"][0]["treatment"] = "kenburns"
         (job / "timeline.json").write_text(json.dumps(tl))
+        # a fixed recipe: render_speed must compare like with like (found live: a random light-table
+        # recipe made the measured speed jump from 3.1 to 7.4 on the same machine)
+        (job / "recipe.json").write_text(json.dumps({"seed": 1, "palettes": "ice", "fonts": "condensed", "grades": "neutral",
+                                                     "transitions": "clean", "texture": "light", "text_kinds": "slide",
+                                                     "placement": "lower_left", "music_mood": 0}))
         (job / "media.json").write_text(json.dumps({"shots": {"s0001_0": {"file": "s0001_0.jpg"},
                                                               "s0002_0": {"file": "s0002_0.src.mp4"},
                                                               "s0002_0b": {"file": "s0001_0.jpg"}}}))

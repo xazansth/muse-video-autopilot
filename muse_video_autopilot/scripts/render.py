@@ -394,6 +394,10 @@ def pick_treatment(sc, sh, entry, is_image, style, seed, prev):
     """the look of one full-frame shot: Muse's choice (scene.treatment) when it fits the media, else a seeded pick
     from the recipe's pools by what the shot is (a still, an aerial, an archive film, a normal clip)"""
     want = (sc.get("treatment") or "").strip()
+    # the same intent on the other kind of media (found live: archive_print asked for shots that became video)
+    want = ({"archive_print": "kenburns", "newsreel": "archive_print", "tilt_shift": "kenburns", "drift": "kenburns",
+             "plain": "kenburns"} if is_image else
+            {"archive_print": "newsreel", "lighttable": "plain", "kenburns": "drift"}).get(want, want)
     if want and want in TREATMENTS["still" if is_image else "video"]:
         return want
     pools = style.get("variety", {}).get("treatments", {})
@@ -411,10 +415,28 @@ def pick_treatment(sc, sh, entry, is_image, style, seed, prev):
     return base if t == prev and t not in ("kenburns", "plain", "newsreel") else t
 
 
+def bake_still(src, out, t, k):
+    """light table / archive print drawn once onto a 2880x1620 still (a per-frame build cost 3x a Ken Burns shot)"""
+    if out.exists():
+        return out
+    if t == "lighttable":   # a print on a dark desk: white border, slight tilt, soft shadow
+        ang = (-0.035, 0.028, -0.02, 0.04)[k % 4]
+        fc = (f"color=c=0x17130f:s=2880x1620:d=1,noise=alls=10:allf=u,vignette=PI/3.2[desk];"
+              f"[0:v]scale=2070:1230:force_original_aspect_ratio=decrease,format=rgba,pad=iw+48:ih+48:24:24:color=0xF2EEE6,"
+              f"rotate=a={ang}:c=none:ow=rotw({ang}):oh=roth({ang}),split=2[ph][ps];"
+              f"[ps]colorchannelmixer=rr=0:gg=0:bb=0:aa=0.55,boxblur=27:2[sh];"
+              f"[desk][sh]overlay=(W-w)/2+33:(H-h)/2+45[d1];[d1][ph]overlay=(W-w)/2:(H-h)/2,setsar=1")
+    else:                   # archive print: sepia, contrast, vignette (grain stays live in the shot)
+        fc = f"[0:v]scale=2880:1620,hue=s=0,{sepia_mixer(0.6)},eq=contrast=1.1,vignette=PI/4,setsar=1"
+    run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-filter_complex", fc, "-frames:v", "1", "-q:v", "2", str(out)],
+        "render_prep", timeout=300)
+    return out
+
+
 def treatment_filters(t):
     """filters added after the picture is built (before the grade)"""
-    if t == "archive_print":
-        return ["hue=s=0", sepia_mixer(0.6), "eq=contrast=1.1", "noise=alls=14:allf=t", "vignette=PI/4"]
+    if t == "archive_print":   # the rest is baked into the still
+        return ["noise=alls=12:allf=t"]
     if t == "newsreel":
         return ["hue=s=0", "eq=contrast=1.18:brightness='0.025*sin(n*2.3)':eval=frame", "noise=alls=22:allf=t+u",
                 "drawbox=x='mod(t*1597,iw)':y=0:w=2:h=ih:color=white@0.35:t=fill:enable='lt(mod(t*30,5),2)'",
@@ -458,16 +480,9 @@ def shot_graph(s, src, info, style, tin, tout, overlays, srcs=None):
             zx, xx, yy = f"(1+{z}*on/{N}){P}", "iw/2-(iw/zoom/2)", "ih/2-(ih/zoom/2)"
         base = f"[0:v]zoompan=z='{zx}':x='{xx}':y='{yy}':d={N}:s={W}x{H}:fps={FPS},setsar=1"
         inp = ["-i", str(src)]
-        if s.get("treatment") == "lighttable":
-            # a print on a dark desk: white border, slight tilt, soft shadow, a slow push in
-            ang = (-0.035, 0.028, -0.02, 0.04)[s["k"] % 4]
-            inp = ["-loop", "1", "-framerate", str(FPS), "-t", f"{D + 0.2:.3f}", "-i", str(src)]
-            base = (f"color=c=0x17130f:s={W}x{H}:r={FPS}:d={D + 0.2:.3f},noise=alls=10:allf=t,vignette=PI/3.2[desk];"
-                    f"[0:v]scale=1380:820:force_original_aspect_ratio=decrease,format=rgba,pad=iw+32:ih+32:16:16:color=0xF2EEE6,"
-                    f"rotate=a={ang}:c=none:ow=rotw({ang}):oh=roth({ang}),split=2[ph][ps];"
-                    f"[ps]colorchannelmixer=rr=0:gg=0:bb=0:aa=0.55,boxblur=18:2[sh];"
-                    f"[desk][sh]overlay=(W-w)/2+22:(H-h)/2+30[d1];[d1][ph]overlay=(W-w)/2:(H-h)/2,"
-                    f"zoompan=z='1+0.05*on/{N}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{H}:fps={FPS},setsar=1")
+        if s.get("treatment") == "lighttable":   # (baked still) a slow push in on the print, no pan
+            base = (f"[0:v]zoompan=z='(1+0.05*on/{N}){P}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={N}:s={W}x{H}"
+                    f":fps={FPS},setsar=1")
         base += "".join("," + f for f in treatment_filters(s.get("treatment")))
     else:
         inp, slow = video_input(src, info, D)
@@ -485,7 +500,8 @@ def shot_graph(s, src, info, style, tin, tout, overlays, srcs=None):
             base += (f",zoompan=z='1+0.16*pow(max(0,1-in/9),2)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
                      f":d=1:s={W}x{H}:fps={FPS}")
         if s.get("treatment") == "tilt_shift":   # miniature look for aerials: soft top and bottom, punchier colour
-            base += (",split=3[tA][tB][tC];[tB]gblur=sigma=5[tBb];[tC]gblur=sigma=12[tCb];"
+            base += (f",split=3[tA][tB][tC];[tB]scale={W // 2}:{H // 2},gblur=sigma=2.5,scale={W}:{H}[tBb];"
+                     f"[tC]scale={W // 2}:{H // 2},gblur=sigma=6,scale={W}:{H}[tCb];"
                      f"[tA]crop={W}:{int(H * 0.3)}:0:{int(H * 0.35)}[tAm];[tBb]crop={W}:{int(H * 0.52)}:0:{int(H * 0.24)}[tBm];"
                      f"[tCb][tBm]overlay=0:{int(H * 0.24)}[tCB];[tCB][tAm]overlay=0:{int(H * 0.35)},eq=saturation=1.28:contrast=1.05")
         base += "".join("," + f for f in treatment_filters(s.get("treatment")))
@@ -618,6 +634,8 @@ def main(a):
         info = probe(src)
         if info["is_image"] or not info["duration"]:
             src = prep_image(src, job / "media" / f"{s['sid']}.prep.jpg")
+            if s.get("treatment") in ("lighttable", "archive_print"):
+                src = bake_still(src, job / "media" / f"{s['sid']}.{s['treatment']}.jpg", s["treatment"], s["k"])
             info = probe(src)
             info["is_image"] = True
         overlays = []

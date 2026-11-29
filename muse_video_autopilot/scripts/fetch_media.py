@@ -40,6 +40,7 @@ Writes media.json and CREDITS.md. Safe to re-run: valid files already in media/ 
 import argparse
 import json
 import re
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -271,6 +272,9 @@ def get_asset(c, dest_base, dur):
             raise StepError("fetch", "too small or no picture")
         if not info["is_image"] and info["duration"] < 2:
             raise StepError("fetch", "clip shorter than 2 s")
+        lum = brightness(p, info)
+        if lum is not None and lum < 16:   # (found live: a fully black clip and a black night-train clip)
+            raise StepError("fetch", f"too dark to read (brightness {lum:.0f}/255)")
         return p
     except StepError as e:
         log(f"  rejected {c['id']}: {e.msg}")
@@ -278,6 +282,23 @@ def get_asset(c, dest_base, dur):
             if not x.name.endswith(".prep.jpg"):
                 x.unlink(missing_ok=True)
         return None
+
+
+def brightness(p, info):
+    """the brightest of 3 sampled frames (mean luma 0-255); None if it can't be measured"""
+    times = [0] if info["is_image"] else [info["duration"] * f for f in (0.25, 0.5, 0.75)]
+    best = None
+    for t in times:
+        try:
+            raw = subprocess.run(["ffmpeg", "-v", "error", *(["-ss", f"{t:.2f}"] if t else []), "-i", str(p),
+                                  "-frames:v", "1", "-vf", "scale=64:36,format=gray", "-f", "rawvideo", "-"],
+                                 capture_output=True, timeout=60).stdout
+        except Exception:
+            continue
+        if raw:
+            m = sum(raw) / len(raw)
+            best = m if best is None else max(best, m)
+    return best
 
 
 def existing(media_dir, shot_id):
@@ -595,7 +616,9 @@ def mode_fetch(a):
     media_dir = job / "media"
     media_dir.mkdir(exist_ok=True)
     manifest = read_json(job / "media.json", default={"shots": {}})
-    used = {v["id"] for v in manifest["shots"].values() if v.get("id")}
+    # a shot being fetched again (its file was deleted) no longer holds its old clip
+    # (found live: the stale entry made fetch refuse that clip for its own shot)
+    used = {v["id"] for k, v in manifest["shots"].items() if v.get("id") and existing(media_dir, k)}
     picks, table = {}, {}
     own = {o["oid"]: o for o in read_json(job / "own.json", default=[])}
     if a.mode == "fetch" and (job / (a.picks or "picks.json")).exists():
