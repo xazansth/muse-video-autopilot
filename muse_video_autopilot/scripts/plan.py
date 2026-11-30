@@ -476,7 +476,7 @@ def timeline(a):
     record_fingerprint(job, {"structure": structure, "layouts": seq, "recipe": {k: v for k, v in style.get("recipe", {}).items()
                                                                                   if k != "seed"}})
     write_json(job / "timeline.json", {"duration": dur, "timing_source": source, "style": a.style, "pacing": pacing,
-                                       "structure": structure,
+                                       "structure": structure, "main_subject": str(plan.get("main_subject") or "").strip().lower(),
                                        "scenes": out})
     return {"scenes": len(out), "shots": n_shots, "avg_shot_s": round(avg, 2), "duration": round(dur, 2),
             "pacing": pacing, "longest_shot_s": round(max(lens), 1),

@@ -59,7 +59,8 @@ GRAPHIC_LAYOUTS = ("map", "chart", "timeline", "kinetic")   # (as in plan.py) dr
 ALLOWED_WIKI = re.compile(r"^(public domain|pd\b|pd-|cc0|cc[ -]by[ -]?\d|cc[ -]by$)", re.I)
 CACHE = {}
 DISABLED = {}          # source -> time it may be used again (after a rate limit)
-SK = {"tries": 2, "fail_fast_429": True}
+SK = {"tries": 2, "fail_fast_429": True, "timeout": 40}
+BLOCKED = set()   # sources that did not answer this run (see search)
 
 
 def key_words(q):
@@ -74,7 +75,7 @@ def s_pexels(q, want_video):
     res = []
     if want_video:
         d = http("https://api.pexels.com/videos/search?" + urllib.parse.urlencode(
-            {"query": q, "orientation": "landscape", "per_page": 12}), "fetch", **SK, auth="custom.pexels")
+            {"query": q, "orientation": "landscape", "per_page": 40}), "fetch", **SK, auth="custom.pexels")
         for v in d.get("videos", []):
             files = [f for f in v.get("video_files", []) if f.get("width") and MIN_W <= f["width"] <= 2560
                      and f.get("file_type") == "video/mp4"]
@@ -88,7 +89,7 @@ def s_pexels(q, want_video):
     if want_video:
         return res
     d = http("https://api.pexels.com/v1/search?" + urllib.parse.urlencode(
-        {"query": q, "orientation": "landscape", "per_page": 12}), "fetch", **SK, auth="custom.pexels")
+        {"query": q, "orientation": "landscape", "per_page": 40}), "fetch", **SK, auth="custom.pexels")
     for p in d.get("photos", []):
         if p.get("width", 0) >= MIN_W:
             res.append({"id": f"pexels-p{p['id']}", "kind": "image", "url": p["src"].get("large2x") or p["src"]["original"],
@@ -103,7 +104,7 @@ def s_pixabay(q, want_video):
     res = []
     if want_video:
         d = http("https://pixabay.com/api/videos/?" + urllib.parse.urlencode(
-            {"q": q[:100], "per_page": 12, "safesearch": "true"}), "fetch", **SK, auth="custom.pixabay")
+            {"q": q[:100], "per_page": 40, "safesearch": "true"}), "fetch", **SK, auth="custom.pixabay")
         for h in d.get("hits", []):
             v = h.get("videos", {})
             f = next((v[k] for k in ("large", "medium") if v.get(k, {}).get("url") and v[k].get("width", 0) >= MIN_W), None)
@@ -115,7 +116,7 @@ def s_pixabay(q, want_video):
     if want_video:
         return res
     d = http("https://pixabay.com/api/?" + urllib.parse.urlencode(
-        {"q": q[:100], "per_page": 12, "image_type": "photo", "orientation": "horizontal", "safesearch": "true"}),
+        {"q": q[:100], "per_page": 40, "image_type": "photo", "orientation": "horizontal", "safesearch": "true"}),
         "fetch", **SK, auth="custom.pixabay")
     for h in d.get("hits", []):
         if h.get("imageWidth", 0) >= MIN_W and h.get("largeImageURL"):
@@ -279,6 +280,13 @@ def search(src, q, want_video):
                 DISABLED[src] = time.time() + 1200
                 log(f"{src} rate limit reached: skipping it for 20 minutes")
                 return []      # not cached: it can be searched again later
+            if "network error" in e.msg or "gave up" in e.msg:
+                # v6.0.2: a site that doesn't answer (often a website approval nobody is there to give) is
+                # switched off for the rest of the run, not tried again for every query (found live: a night
+                # run waited hours on archive.org / nasa.gov / wikimedia.org cards)
+                DISABLED[src] = time.time() + 10 ** 9
+                BLOCKED.add(src)
+                log(f"{src} did not answer: skipped for the rest of this run (website approval needed?)")
             CACHE[key] = []
         time.sleep(0.3)
     return CACHE[key]
@@ -303,6 +311,36 @@ def nasa_url(c):
 
 # ---------- download one candidate ----------
 
+PREFETCH = {}   # url -> a file already downloaded by prefetch()
+
+
+def prefetch(items, workers=4):
+    """v6.0.2: download the picked files 4 at a time before the (ordered, checked) placing loop takes them.
+    Found live: V0013's 521 clips came in one after another at about 140 an hour."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(it):
+        url, p, mb = it
+        try:
+            PREFETCH[url] = download(url, p, "fetch", max_mb=mb)
+        except Exception as e:   # the placing loop downloads it again or takes the next choice
+            log(f"  prefetch failed {url[:70]}: {e}")
+    if items:
+        log(f"prefetching {len(items)} picked files, {workers} at a time")
+        with ThreadPoolExecutor(workers) as ex:
+            list(ex.map(one, items))
+
+
+def _take(url, dest):
+    import shutil
+    p = PREFETCH.pop(url, None)
+    if p and Path(p).exists() and Path(p).stat().st_size > 0:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(p), str(dest))
+        return dest
+    return None
+
+
 def get_asset(c, dest_base, dur):
     try:
         kind, url = c["kind"], c.get("url")
@@ -317,9 +355,9 @@ def get_asset(c, dest_base, dur):
                  "-vf", "scale=-2:1080", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", str(p)], "fetch", timeout=600)
         elif kind == "image":
             ext = ".png" if url.lower().split("?")[0].endswith(".png") else ".jpg"
-            p = download(url, dest_base.with_suffix(ext), "fetch", max_mb=40)
+            p = _take(url, dest_base.with_suffix(ext)) or download(url, dest_base.with_suffix(ext), "fetch", max_mb=40)
         elif kind == "video":
-            p = download(url, dest_base.with_suffix(".src.mp4"), "fetch", max_mb=300)
+            p = _take(url, dest_base.with_suffix(".src.mp4")) or download(url, dest_base.with_suffix(".src.mp4"), "fetch", max_mb=300)
         else:  # remote_video: cut a piece straight from the URL, never the whole film
             p = dest_base.with_suffix(".src.mp4")
             start = 30 if c.get("dur", 0) > 120 else 0
@@ -407,10 +445,13 @@ def ledger_record(job, manifest):
 SUBJECT_WINDOW_S = 30.0
 
 
-def subject_runs(shots, picks):
+def subject_runs(shots, picks, main=None):
     """v6: picks.json may tag each pick with `kind` (phone, sunset, window, candle, couple, hands, city, nature,
     object, portrait, crowd, document...). Found in V0006/V0008: ten phone shots, four sunsets in a row, three
-    candles in 25 s. -> the shots that make a kind appear 3 times in a row or more than twice in 30 s."""
+    candles in 25 s. -> the shots that make a kind appear 3 times in a row or more than twice in 30 s.
+    v6.0.2: the video's own subject (timeline `main_subject`, e.g. "submarine" in a submarine video) may come up
+    to 4 times in 30 s, still never 3 in a row (found live: V0013's picks were relabelled to pass the check)."""
+    main = str(main or "").strip().lower()
     tagged = [(sh["start"], sh["sid"], str(picks[sh["sid"]]["kind"]).strip().lower()) for sh in shots
               if sh["sid"] in picks and picks[sh["sid"]].get("kind") and picks[sh["sid"]].get("pick")]
     out = []
@@ -419,7 +460,7 @@ def subject_runs(shots, picks):
             continue
         within = [x for x in tagged[:i] if x[2] == k and t - x[0] < SUBJECT_WINDOW_S]
         row = i >= 2 and tagged[i - 1][2] == k and tagged[i - 2][2] == k
-        if row or len(within) >= 2:
+        if row or len(within) >= (4 if main and k == main else 2):
             out.append(f"{sid} '{k}' ({'third in a row' if row else f'{len(within) + 1} in {SUBJECT_WINDOW_S:.0f} s'})")
     return out
 
@@ -576,7 +617,7 @@ def mode_candidates(a):
         log("WARNING: no Pexels / Pixabay key - candidates are photos and archive film only")
     return {"next": "rank", "sheets": sheets, "shots": len(rows), "shots_without_candidates": empty,
             "stock_video": any(creds.available(f"custom.{s}") for s in ("pexels", "pixabay")),
-            "picks_file": str(job / "picks.json"), "round": 2 if requery is not None else 1}
+            "blocked_sources": sorted(BLOCKED), "picks_file": str(job / "picks.json"), "round": 2 if requery is not None else 1}
 
 
 # ---------- same shoot = same footage to a viewer ----------
@@ -748,10 +789,25 @@ def mode_fetch(a):
                if p.get(key) and not any(c["cid"] == p[key] for c in table.get(s, []))]
         if bad:
             raise StepError("fetch", f"picks.json names candidates that don't exist: {bad[:8]}", retry=False)
-        runs = subject_runs(shots, picks)
+        runs = subject_runs(shots, picks, tl.get("main_subject"))
         if runs:
             raise StepError("fetch", "picks repeat one kind of picture: " + "; ".join(runs[:6]) + ". Pick another "
                                      "candidate (or round 2) for the later shot of each, then fetch again", retry=False)
+
+    pre_dir = media_dir / "_pre"
+    todo = []
+    for sh in shots:   # the picked stock files of every shot still missing, fetched in parallel first
+        if sh["layout"] in GRAPHIC_LAYOUTS or sh["mode"] in ("muse_image", "muse_video", "ai33_image"):
+            continue
+        p_ = picks.get(sh["sid"]) or {}
+        for key, suf in (("pick", ""), ("pick2", "b"), ("pick3", "c")):
+            c = next((x for x in table.get(sh["sid"], []) if x["cid"] == p_.get(key)), None)
+            if not c or c.get("kind") not in ("image", "video") or not c.get("url") or existing(media_dir, sh["sid"] + suf):
+                continue
+            ext = ".src.mp4" if c["kind"] == "video" else (".png" if c["url"].lower().split("?")[0].endswith(".png") else ".jpg")
+            todo.append((c["url"], pre_dir / f"{sh['sid']}{suf}_{c['cid']}{ext}", 300 if c["kind"] == "video" else 40))
+    pre_dir.mkdir(parents=True, exist_ok=True)
+    prefetch(todo)
 
     ai_used = sum(1 for v in manifest["shots"].values() if v.get("source") == "ai33_image")
     seen_shoots = []   # (thumb hash, author, title words) of every clip placed so far
@@ -782,7 +838,9 @@ def mode_fetch(a):
 
         picked = None
         p = picks.get(sid) or {}
-        if p.get("pick") and float(p.get("score", 10)) >= 6:
+        # a 5 is a weak but seen pick and beats a blind automatic one (found live: V0013's 5s were replaced blind);
+        # 4 or less means the picture is wrong (pipeline.md "never pick")
+        if p.get("pick") and float(p.get("score", 10)) >= 5:
             # the pick, then its backups; a clip already used elsewhere in this video is skipped
             for n_, cid in enumerate([p["pick"]] + list(p.get("backup", []))):
                 c = next((c for c in table.get(sid, []) if c["cid"] == cid), None)
@@ -896,6 +954,8 @@ def mode_fetch(a):
     kinds = {"video": 0, "image": 0}
     for v in manifest["shots"].values():
         kinds["video" if str(v.get("file", "")).endswith(".mp4") else "image"] += 1
+    import shutil
+    shutil.rmtree(media_dir / "_pre", ignore_errors=True)   # prefetched files no shot took
     return {"shots": total, "from_picks": from_picks, "videos": kinds["video"], "images": kinds["image"],
             "reused_assets": reused, "ai_images": ai_used, "auto_filled": auto_filled, "repeated_clips": dupes, "same_shoot_skips": shoot_skips, "picked_sheets": picked_sheets,
             "credits": str(job / "CREDITS.md")}
