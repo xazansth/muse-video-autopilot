@@ -838,7 +838,9 @@ def mode_fetch(a):
 
         picked = None
         p = picks.get(sid) or {}
-        if p.get("pick") and float(p.get("score", 10)) >= 6:
+        # a 5 is a weak but seen pick and beats a blind automatic one (found live: V0013's 5s were replaced blind);
+        # 4 or less means the picture is wrong (pipeline.md "never pick")
+        if p.get("pick") and float(p.get("score", 10)) >= 5:
             # the pick, then its backups; a clip already used elsewhere in this video is skipped
             for n_, cid in enumerate([p["pick"]] + list(p.get("backup", []))):
                 c = next((c for c in table.get(sid, []) if c["cid"] == cid), None)
