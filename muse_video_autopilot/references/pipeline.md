@@ -118,7 +118,10 @@ When `footage_ranking` = `on`:
    **Tag every pick with its subject `kind`**: one word for what the picture mainly shows (phone, sunset, window,
    candle, couple, hands, city, nature, sky, sea, object, portrait, crowd, document, book, room, street, other):
    `{"pick": "c2", "score": 8, "kind": "hands", ...}`. fetch refuses picks where one kind comes 3 times in a row or
-   3 times within 30 s, and qc.py reports it.
+   3 times within 30 s, and qc.py reports it. The tag must say what the picture shows: **never change a tag to get
+   past the check** (re-pick instead). The video's own subject (the submarine in a submarine video, the machine in
+   a video about a machine) gets a looser limit: name it in plan.json as `"main_subject": "submarine"` and tag those
+   shots with that word; it may come up to 4 times in 30 s, still never 3 in a row.
    **Read the grey title line under every candidate** (its title or tags from the source). A title naming another country, city or event (e.g. "Ukraine missile strike", "Turkey earthquake", "Christmas market") is a 2, however well the picture fits. A missing title is not a reason to reject.
    A precise **photo** of the right object beats a vague video. Score honestly: a 6 is "acceptable filler", only for connective lines.
    For a `split` shot also give `pick2` (the right side): a different candidate.

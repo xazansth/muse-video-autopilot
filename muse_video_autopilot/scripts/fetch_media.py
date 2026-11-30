@@ -415,10 +415,13 @@ def ledger_record(job, manifest):
 SUBJECT_WINDOW_S = 30.0
 
 
-def subject_runs(shots, picks):
+def subject_runs(shots, picks, main=None):
     """v6: picks.json may tag each pick with `kind` (phone, sunset, window, candle, couple, hands, city, nature,
     object, portrait, crowd, document...). Found in V0006/V0008: ten phone shots, four sunsets in a row, three
-    candles in 25 s. -> the shots that make a kind appear 3 times in a row or more than twice in 30 s."""
+    candles in 25 s. -> the shots that make a kind appear 3 times in a row or more than twice in 30 s.
+    v6.0.2: the video's own subject (timeline `main_subject`, e.g. "submarine" in a submarine video) may come up
+    to 4 times in 30 s, still never 3 in a row (found live: V0013's picks were relabelled to pass the check)."""
+    main = str(main or "").strip().lower()
     tagged = [(sh["start"], sh["sid"], str(picks[sh["sid"]]["kind"]).strip().lower()) for sh in shots
               if sh["sid"] in picks and picks[sh["sid"]].get("kind") and picks[sh["sid"]].get("pick")]
     out = []
@@ -427,7 +430,7 @@ def subject_runs(shots, picks):
             continue
         within = [x for x in tagged[:i] if x[2] == k and t - x[0] < SUBJECT_WINDOW_S]
         row = i >= 2 and tagged[i - 1][2] == k and tagged[i - 2][2] == k
-        if row or len(within) >= 2:
+        if row or len(within) >= (4 if main and k == main else 2):
             out.append(f"{sid} '{k}' ({'third in a row' if row else f'{len(within) + 1} in {SUBJECT_WINDOW_S:.0f} s'})")
     return out
 
@@ -756,7 +759,7 @@ def mode_fetch(a):
                if p.get(key) and not any(c["cid"] == p[key] for c in table.get(s, []))]
         if bad:
             raise StepError("fetch", f"picks.json names candidates that don't exist: {bad[:8]}", retry=False)
-        runs = subject_runs(shots, picks)
+        runs = subject_runs(shots, picks, tl.get("main_subject"))
         if runs:
             raise StepError("fetch", "picks repeat one kind of picture: " + "; ".join(runs[:6]) + ". Pick another "
                                      "candidate (or round 2) for the later shot of each, then fetch again", retry=False)

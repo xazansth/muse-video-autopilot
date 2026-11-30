@@ -128,7 +128,7 @@ def main():
     if picks:
         import fetch_media as F
         fsh = [{"sid": f"s{int(sc['id']):04d}_{j}", "start": sh["start"]} for sc in tl["scenes"] for j, sh in enumerate(sc["shots"])]
-        runs = F.subject_runs(fsh, picks)
+        runs = F.subject_runs(fsh, picks, tl.get("main_subject"))
         m["subject_runs"] = runs
         tagged = sum(1 for p_ in picks.values() if p_.get("kind"))
         m["subject_tagged"] = f"{tagged}/{len(picks)}"
