@@ -311,6 +311,36 @@ def nasa_url(c):
 
 # ---------- download one candidate ----------
 
+PREFETCH = {}   # url -> a file already downloaded by prefetch()
+
+
+def prefetch(items, workers=4):
+    """v6.0.2: download the picked files 4 at a time before the (ordered, checked) placing loop takes them.
+    Found live: V0013's 521 clips came in one after another at about 140 an hour."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def one(it):
+        url, p, mb = it
+        try:
+            PREFETCH[url] = download(url, p, "fetch", max_mb=mb)
+        except Exception as e:   # the placing loop downloads it again or takes the next choice
+            log(f"  prefetch failed {url[:70]}: {e}")
+    if items:
+        log(f"prefetching {len(items)} picked files, {workers} at a time")
+        with ThreadPoolExecutor(workers) as ex:
+            list(ex.map(one, items))
+
+
+def _take(url, dest):
+    import shutil
+    p = PREFETCH.pop(url, None)
+    if p and Path(p).exists() and Path(p).stat().st_size > 0:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(p), str(dest))
+        return dest
+    return None
+
+
 def get_asset(c, dest_base, dur):
     try:
         kind, url = c["kind"], c.get("url")
@@ -325,9 +355,9 @@ def get_asset(c, dest_base, dur):
                  "-vf", "scale=-2:1080", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", str(p)], "fetch", timeout=600)
         elif kind == "image":
             ext = ".png" if url.lower().split("?")[0].endswith(".png") else ".jpg"
-            p = download(url, dest_base.with_suffix(ext), "fetch", max_mb=40)
+            p = _take(url, dest_base.with_suffix(ext)) or download(url, dest_base.with_suffix(ext), "fetch", max_mb=40)
         elif kind == "video":
-            p = download(url, dest_base.with_suffix(".src.mp4"), "fetch", max_mb=300)
+            p = _take(url, dest_base.with_suffix(".src.mp4")) or download(url, dest_base.with_suffix(".src.mp4"), "fetch", max_mb=300)
         else:  # remote_video: cut a piece straight from the URL, never the whole film
             p = dest_base.with_suffix(".src.mp4")
             start = 30 if c.get("dur", 0) > 120 else 0
@@ -764,6 +794,21 @@ def mode_fetch(a):
             raise StepError("fetch", "picks repeat one kind of picture: " + "; ".join(runs[:6]) + ". Pick another "
                                      "candidate (or round 2) for the later shot of each, then fetch again", retry=False)
 
+    pre_dir = media_dir / "_pre"
+    todo = []
+    for sh in shots:   # the picked stock files of every shot still missing, fetched in parallel first
+        if sh["layout"] in GRAPHIC_LAYOUTS or sh["mode"] in ("muse_image", "muse_video", "ai33_image"):
+            continue
+        p_ = picks.get(sh["sid"]) or {}
+        for key, suf in (("pick", ""), ("pick2", "b"), ("pick3", "c")):
+            c = next((x for x in table.get(sh["sid"], []) if x["cid"] == p_.get(key)), None)
+            if not c or c.get("kind") not in ("image", "video") or not c.get("url") or existing(media_dir, sh["sid"] + suf):
+                continue
+            ext = ".src.mp4" if c["kind"] == "video" else (".png" if c["url"].lower().split("?")[0].endswith(".png") else ".jpg")
+            todo.append((c["url"], pre_dir / f"{sh['sid']}{suf}_{c['cid']}{ext}", 300 if c["kind"] == "video" else 40))
+    pre_dir.mkdir(parents=True, exist_ok=True)
+    prefetch(todo)
+
     ai_used = sum(1 for v in manifest["shots"].values() if v.get("source") == "ai33_image")
     seen_shoots = []   # (thumb hash, author, title words) of every clip placed so far
     thumbs_dir = job / "candidates" / "thumbs"
@@ -907,6 +952,8 @@ def mode_fetch(a):
     kinds = {"video": 0, "image": 0}
     for v in manifest["shots"].values():
         kinds["video" if str(v.get("file", "")).endswith(".mp4") else "image"] += 1
+    import shutil
+    shutil.rmtree(media_dir / "_pre", ignore_errors=True)   # prefetched files no shot took
     return {"shots": total, "from_picks": from_picks, "videos": kinds["video"], "images": kinds["image"],
             "reused_assets": reused, "ai_images": ai_used, "auto_filled": auto_filled, "repeated_clips": dupes, "same_shoot_skips": shoot_skips, "picked_sheets": picked_sheets,
             "credits": str(job / "CREDITS.md")}
