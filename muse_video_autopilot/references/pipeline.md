@@ -138,7 +138,7 @@ When `footage_ranking` = `off`, run only `--mode auto`.
 - `fetch` with failed shots: up to 15% of shots are filled by repeating a neighbour's picture. Beyond that, rewrite those scenes' queries, rebuild the timeline and fetch again (max 2 times).
 
 ## Render flags (from the row and Settings)
-`render.py --job <dir> --style <style> --title "<Title>" --music <music.mp3|none> [--music-db <music_volume_db>] --sfx <on|off> --sfx-source <ai33|builtin> --sfx-volume-db <sfx_volume_db> --sfx-density <sfx_density> --captions <style|none|keywords|kinetic|full> --intro <intro_card> --chapters <chapter_cards>`
+`render.py --job <dir> --style <style> --title "<Title>" --music <music.mp3|none> [--music-db <music_volume_db>] --sfx <on|off> --sfx-source <ai33|builtin> --sfx-volume-db <sfx_volume_db> --sfx-density <sfx_density> --captions <style|none|keywords|kinetic|full> --intro <intro_card> --chapters <chapter_cards> [--max-mb 1900]`
 
 The renderer adds, by itself:
 - **Transitions**, picked per cut from the style's mix: cut, fade, flash, whip, zoom punch, glitch, light leak, film burn.

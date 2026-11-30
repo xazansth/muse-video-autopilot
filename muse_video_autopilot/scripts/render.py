@@ -1180,6 +1180,10 @@ def main(a):
     final = out / "video.mp4"
     run(["ffmpeg", "-y", "-v", "error", "-i", str(rdir / "video_noaudio.mp4"), "-i", str(audio), "-map", "0:v:0",
          "-map", "1:a:0", "-c", "copy", "-movflags", "+faststart", "-shortest", str(final)], "render_mux", timeout=3600)
+    # a long video at crf 18 is too big for Muse's one-request Drive upload (V0013: 2.8 GB failed, 544 MB went):
+    # over the limit it is encoded once more at the bitrate that fits, before the checks below look at it
+    import fit_size
+    size_fit = fit_size.fit(final, a.max_mb or fit_size.MAX_MB, rdir / "video_full.mp4")
 
     # checks
     p = probe(final)
@@ -1219,7 +1223,7 @@ def main(a):
             "treatments": {k: sum(1 for s in shots if s.get("treatment") == k) for k in sorted({s.get("treatment") or "-" for s in shots}) if k != "-"},
             "recipe": {k: v for k, v in (style.get("recipe") or {}).items() if k != "seed"},
             "caption_pages": sum(1 for it in items if it["kind"] == "caption"), "sfx_events": n_ev,
-            "render_min": round((time.time() - t_start) / 60, 1),
+            "render_min": round((time.time() - t_start) / 60, 1), "size_fit": size_fit,
             "text_sequence": [it["kind"] for it in sorted(items, key=lambda x: x["start"]) if it.get("smart")],
             "frame_styles": [s.get("frame_style") or (style.get("frame_set") or ["clean"])[s["side"] % len(style.get("frame_set") or ["clean"])]
                              for s in shots if s["layout"] == "frame"],
@@ -1244,6 +1248,7 @@ def cli():
     ap.add_argument("--intro", default="on", choices=["on", "off"])
     ap.add_argument("--chapters", default="on", choices=["on", "off"])
     ap.add_argument("--no-qc", action="store_true")
+    ap.add_argument("--max-mb", type=int, default=None, help="largest final file (default fit_size.MAX_MB)")
     return main(ap.parse_args())
 
 
