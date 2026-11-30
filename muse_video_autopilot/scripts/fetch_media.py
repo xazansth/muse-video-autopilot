@@ -75,7 +75,7 @@ def s_pexels(q, want_video):
     res = []
     if want_video:
         d = http("https://api.pexels.com/videos/search?" + urllib.parse.urlencode(
-            {"query": q, "orientation": "landscape", "per_page": 12}), "fetch", **SK, auth="custom.pexels")
+            {"query": q, "orientation": "landscape", "per_page": 40}), "fetch", **SK, auth="custom.pexels")
         for v in d.get("videos", []):
             files = [f for f in v.get("video_files", []) if f.get("width") and MIN_W <= f["width"] <= 2560
                      and f.get("file_type") == "video/mp4"]
@@ -89,7 +89,7 @@ def s_pexels(q, want_video):
     if want_video:
         return res
     d = http("https://api.pexels.com/v1/search?" + urllib.parse.urlencode(
-        {"query": q, "orientation": "landscape", "per_page": 12}), "fetch", **SK, auth="custom.pexels")
+        {"query": q, "orientation": "landscape", "per_page": 40}), "fetch", **SK, auth="custom.pexels")
     for p in d.get("photos", []):
         if p.get("width", 0) >= MIN_W:
             res.append({"id": f"pexels-p{p['id']}", "kind": "image", "url": p["src"].get("large2x") or p["src"]["original"],
@@ -104,7 +104,7 @@ def s_pixabay(q, want_video):
     res = []
     if want_video:
         d = http("https://pixabay.com/api/videos/?" + urllib.parse.urlencode(
-            {"q": q[:100], "per_page": 12, "safesearch": "true"}), "fetch", **SK, auth="custom.pixabay")
+            {"q": q[:100], "per_page": 40, "safesearch": "true"}), "fetch", **SK, auth="custom.pixabay")
         for h in d.get("hits", []):
             v = h.get("videos", {})
             f = next((v[k] for k in ("large", "medium") if v.get(k, {}).get("url") and v[k].get("width", 0) >= MIN_W), None)
@@ -116,7 +116,7 @@ def s_pixabay(q, want_video):
     if want_video:
         return res
     d = http("https://pixabay.com/api/?" + urllib.parse.urlencode(
-        {"q": q[:100], "per_page": 12, "image_type": "photo", "orientation": "horizontal", "safesearch": "true"}),
+        {"q": q[:100], "per_page": 40, "image_type": "photo", "orientation": "horizontal", "safesearch": "true"}),
         "fetch", **SK, auth="custom.pixabay")
     for h in d.get("hits", []):
         if h.get("imageWidth", 0) >= MIN_W and h.get("largeImageURL"):
