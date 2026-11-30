@@ -59,7 +59,8 @@ GRAPHIC_LAYOUTS = ("map", "chart", "timeline", "kinetic")   # (as in plan.py) dr
 ALLOWED_WIKI = re.compile(r"^(public domain|pd\b|pd-|cc0|cc[ -]by[ -]?\d|cc[ -]by$)", re.I)
 CACHE = {}
 DISABLED = {}          # source -> time it may be used again (after a rate limit)
-SK = {"tries": 2, "fail_fast_429": True}
+SK = {"tries": 2, "fail_fast_429": True, "timeout": 40}
+BLOCKED = set()   # sources that did not answer this run (see search)
 
 
 def key_words(q):
@@ -279,6 +280,13 @@ def search(src, q, want_video):
                 DISABLED[src] = time.time() + 1200
                 log(f"{src} rate limit reached: skipping it for 20 minutes")
                 return []      # not cached: it can be searched again later
+            if "network error" in e.msg or "gave up" in e.msg:
+                # v6.0.2: a site that doesn't answer (often a website approval nobody is there to give) is
+                # switched off for the rest of the run, not tried again for every query (found live: a night
+                # run waited hours on archive.org / nasa.gov / wikimedia.org cards)
+                DISABLED[src] = time.time() + 10 ** 9
+                BLOCKED.add(src)
+                log(f"{src} did not answer: skipped for the rest of this run (website approval needed?)")
             CACHE[key] = []
         time.sleep(0.3)
     return CACHE[key]
@@ -576,7 +584,7 @@ def mode_candidates(a):
         log("WARNING: no Pexels / Pixabay key - candidates are photos and archive film only")
     return {"next": "rank", "sheets": sheets, "shots": len(rows), "shots_without_candidates": empty,
             "stock_video": any(creds.available(f"custom.{s}") for s in ("pexels", "pixabay")),
-            "picks_file": str(job / "picks.json"), "round": 2 if requery is not None else 1}
+            "blocked_sources": sorted(BLOCKED), "picks_file": str(job / "picks.json"), "round": 2 if requery is not None else 1}
 
 
 # ---------- same shoot = same footage to a viewer ----------
