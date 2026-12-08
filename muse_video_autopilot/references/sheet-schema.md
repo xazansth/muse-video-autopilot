@@ -13,7 +13,7 @@ One Google Sheet controls everything. **`sheet_schema.json` is the exact definit
 | `Style` | you | One of the names in the `Styles` tab. Blank means `default_style`. |
 | `Minutes` | you | Target length (1-60) for a script Muse writes. Ignored when Script or Audio is given. |
 | `Visuals` | you | `mixed` · `stock` · `archive` · `ai33_image` · `muse_image` · `muse_video`. Blank means `default_visuals`. |
-| `Music` | you | `none` · `ai33` · `drive_folder` · `muse`. Blank means `default_music`. |
+| `Music` | you | `none` · `ai33` · `drive_folder` · `muse` (Muse has no music tool yet: `muse` uses `drive_folder`, else `ai33`). Blank means `default_music`. |
 | `SFX` | you | `on` · `off`: sound effects on transitions and text. Blank means `default_sfx`. |
 | `Captions` | you | `style` (the style decides) · `none` (no text at all) · `keywords` (animated key words only) · `kinetic` (key words + word-by-word captions) · `full` (key words + plain captions). Blank means `default_captions`. |
 | `Voice ID` | you | AI33 voice for this row only. Blank means `voice_id`. |

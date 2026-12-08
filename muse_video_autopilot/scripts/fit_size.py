@@ -1,15 +1,17 @@
-"""Keep a finished video under the upload size limit (v6.0.2).
+"""Keep a finished video under the size Muse's Drive upload gets through (v6.0.3).
 
-  python3 fit_size.py --job <dir> [--max-mb 1900]
-      -> {"changed": bool, "size_mb": ..., "from_mb": ..., "video_kbps": ...}
+  python3 fit_size.py --job <dir> [--max-mb 750]
+      -> {"changed": bool, "size_mb": ..., "from_mb": ..., "codec": ..., "video_kbps": ...}
 
-Found live (V0013, 32:46, 2.8 GB): Muse's Drive upload sends a file in one request, and it failed every time at
-2.8 GB (HTTP 500, http2 stream error) while a 544 MB video went through. A video over --max-mb is encoded again
-at the bitrate that fits it (1080p30 kept, audio copied untouched), checked for length and size, and replaces
-out/video.mp4. The full-size file is kept as render/video_full.mp4 until the job folder is cleaned.
+Found live: Muse's Drive tool sends a file in one unchunked request (no resumable upload). Across V0011-V0016:
+about 1.8 GB always failed, about 1.17 GB was a coin toss (V0013 failed 13 times), 770-800 MB went through
+first time, every time. A video over --max-mb is encoded again at the bitrate that fits it (1080p kept, audio
+copied untouched), checked for length and size, and replaces out/video.mp4. The full-size file is kept as
+render/video_full.mp4 until the job folder is cleaned. When the bitrate that fits is low (a long video), HEVC
+is used if this ffmpeg has it: about the same picture at half the bitrate of H.264, and YouTube takes it.
 
-render.py calls this itself. Run it by hand on a video rendered before v6.0.2, or with a lower --max-mb when the
-upload of a big video still fails.
+render.py calls this itself. Run it by hand on a video rendered before, or with --max-mb 550 when an upload
+of a 750 MB video still fails.
 """
 import argparse
 import json
@@ -21,8 +23,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import StepError, log, main_wrap, probe, run  # noqa: E402
 
-MAX_MB = 1900          # 1900 MB = about 7.5 Mbit/s for a 33-minute video, near YouTube's 8 Mbit/s for 1080p
-MIN_VIDEO_KBPS = 2500  # below this 1080p footage turns to mush: refuse rather than upload that
+MAX_MB = 750        # the largest size that uploaded reliably (see above)
+HEVC_BELOW = 4500   # kbit/s: under this H.264 1080p starts to look soft, so HEVC is used when available
+LOW_KBPS = 1800     # under this (HEVC) a long video looks soft: still made, but reported
+
+
+def has_encoder(name):
+    try:
+        out = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=60).stdout
+        return f" {name} " in out
+    except Exception:
+        return False
 
 
 def audio_kbps(video):
@@ -35,11 +46,13 @@ def audio_kbps(video):
         return 192.0
 
 
-def encode(src, dst, kbps):
-    run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0",
-         "-c:v", "libx264", "-preset", "veryfast", "-b:v", f"{kbps}k", "-maxrate", f"{int(kbps * 1.3)}k",
-         "-bufsize", f"{kbps * 2}k", "-pix_fmt", "yuv420p", "-g", "60", "-c:a", "copy",
-         "-map_metadata", "-1", "-movflags", "+faststart", str(dst)], "fit_size", timeout=6 * 3600)
+def encode(src, dst, kbps, codec):
+    v = (["-c:v", "libx265", "-preset", "faster", "-tag:v", "hvc1", "-x265-params", "log-level=error"] if codec == "hevc"
+         else ["-c:v", "libx264", "-preset", "veryfast"])
+    run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-map", "0:v:0", "-map", "0:a:0", *v,
+         "-b:v", f"{kbps}k", "-maxrate", f"{int(kbps * 1.3)}k", "-bufsize", f"{kbps * 2}k", "-pix_fmt", "yuv420p",
+         "-g", "60", "-c:a", "copy", "-map_metadata", "-1", "-movflags", "+faststart", str(dst)],
+        "fit_size", timeout=8 * 3600)
 
 
 def fit(video, max_mb=MAX_MB, keep=None):
@@ -52,13 +65,13 @@ def fit(video, max_mb=MAX_MB, keep=None):
     dur = p["duration"]
     # MB -> kbit/s over the whole length; 6% kept back for the container and the bitrate's swing around its target
     kbps = int(max_mb * 8000 * 0.94 / dur - audio_kbps(video))
-    if kbps < MIN_VIDEO_KBPS:
-        raise StepError("fit_size", f"{dur / 60:.0f} min in {max_mb} MB needs {kbps} kbit/s of video, under "
-                                    f"{MIN_VIDEO_KBPS}: too long for this limit", retry=False)
+    if kbps < 300:
+        raise StepError("fit_size", f"{dur / 60:.0f} min cannot fit in {max_mb} MB", retry=False)
+    codec = "hevc" if kbps < HEVC_BELOW and has_encoder("libx265") else "h264"
     tmp = video.with_name(video.stem + "_fit.mp4")
-    log(f"fit_size: {size:.0f} MB over {max_mb} MB - encoding at {kbps} kbit/s")
+    log(f"fit_size: {size:.0f} MB over {max_mb} MB - {codec} at {kbps} kbit/s")
     for attempt in range(2):
-        encode(video, tmp, kbps)
+        encode(video, tmp, kbps, codec)
         got = tmp.stat().st_size / 1e6
         if got <= max_mb:
             break
@@ -76,8 +89,11 @@ def fit(video, max_mb=MAX_MB, keep=None):
     keep.parent.mkdir(parents=True, exist_ok=True)
     os.replace(video, keep)
     os.replace(tmp, video)
-    return {"changed": True, "from_mb": round(size, 1), "size_mb": round(got, 1), "max_mb": max_mb,
-            "video_kbps": kbps, "full_size_kept": str(keep)}
+    res = {"changed": True, "from_mb": round(size, 1), "size_mb": round(got, 1), "max_mb": max_mb,
+           "codec": codec, "video_kbps": kbps, "full_size_kept": str(keep)}
+    if kbps < (LOW_KBPS if codec == "hevc" else HEVC_BELOW * 0.6):
+        res["warning"] = f"{kbps} kbit/s {codec}: the picture will be softer than usual (a long video in {max_mb} MB)"
+    return res
 
 
 def main():

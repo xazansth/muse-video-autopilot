@@ -265,6 +265,24 @@ SOURCES = {"pexels": s_pexels, "pixabay": s_pixabay, "wikimedia": s_wikimedia, "
            "archive": s_archive, "nasa": s_nasa}
 
 
+SOURCE_SITE = {"pexels": "pexels.com", "pixabay": "pixabay.com", "wikimedia": "wikimedia.org",
+               "openverse": "openverse.org", "archive": "archive.org", "nasa": "nasa.gov"}
+PRE_BLOCKED = set()   # sources whose website the run's netcheck found blocked (approval needed)
+
+
+def skip_unapproved(job):
+    """v6.0.3: leave out the search sites the run's netcheck.py --quick found blocked (an approval nobody was
+    there to give), so the run doesn't raise a card at night and wait for it"""
+    nc = read_json(Path(job).resolve().parent.parent / "netcheck.json", default={})
+    if time.time() - float(nc.get("t") or 0) > 12 * 3600:
+        return
+    for src, site in SOURCE_SITE.items():
+        if site in (nc.get("blocked_sites") or []):
+            DISABLED[src] = time.time() + 10 ** 9
+            PRE_BLOCKED.add(src)
+            log(f"{src}: {site} needs a website approval (netcheck): left out of this run")
+
+
 def search(src, q, want_video):
     if src not in SOURCES:
         return []
@@ -286,7 +304,7 @@ def search(src, q, want_video):
                 # run waited hours on archive.org / nasa.gov / wikimedia.org cards)
                 DISABLED[src] = time.time() + 10 ** 9
                 BLOCKED.add(src)
-                log(f"{src} did not answer: skipped for the rest of this run (website approval needed?)")
+                log(f"{src} did not answer: skipped for the rest of this run (site down, or an approval needed)")
             CACHE[key] = []
         time.sleep(0.3)
     return CACHE[key]
@@ -571,6 +589,7 @@ def contact_sheets(job, rows, per_shot, prefix="sheet"):
 
 def mode_candidates(a):
     job, style, tl, order, shots = setup(a)
+    skip_unapproved(job)
     cdir = job / "candidates"
     (cdir / "thumbs").mkdir(parents=True, exist_ok=True)
     requery = read_json(job / a.requery) if a.requery else None
@@ -617,7 +636,7 @@ def mode_candidates(a):
         log("WARNING: no Pexels / Pixabay key - candidates are photos and archive film only")
     return {"next": "rank", "sheets": sheets, "shots": len(rows), "shots_without_candidates": empty,
             "stock_video": any(creds.available(f"custom.{s}") for s in ("pexels", "pixabay")),
-            "blocked_sources": sorted(BLOCKED), "picks_file": str(job / "picks.json"), "round": 2 if requery is not None else 1}
+            "blocked_sources": sorted(BLOCKED), "approval_needed": sorted(PRE_BLOCKED), "picks_file": str(job / "picks.json"), "round": 2 if requery is not None else 1}
 
 
 # ---------- same shoot = same footage to a viewer ----------
@@ -766,6 +785,7 @@ def mode_own(a):
 
 def mode_fetch(a):
     job, style, tl, order, shots = setup(a)
+    skip_unapproved(job)
     media_dir = job / "media"
     media_dir.mkdir(exist_ok=True)
     manifest = read_json(job / "media.json", default={"shots": {}})
