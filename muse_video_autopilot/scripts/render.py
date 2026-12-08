@@ -1180,10 +1180,13 @@ def main(a):
     final = out / "video.mp4"
     run(["ffmpeg", "-y", "-v", "error", "-i", str(rdir / "video_noaudio.mp4"), "-i", str(audio), "-map", "0:v:0",
          "-map", "1:a:0", "-c", "copy", "-movflags", "+faststart", "-shortest", str(final)], "render_mux", timeout=3600)
-    # a long video at crf 18 is too big for Muse's one-request Drive upload (V0013: 2.8 GB failed, 544 MB went):
-    # over the limit it is encoded once more at the bitrate that fits, before the checks below look at it
-    import fit_size
-    size_fit = fit_size.fit(final, a.max_mb or fit_size.MAX_MB, rdir / "video_full.mp4")
+    # full quality by default: the upload step tries the full file first and makes a smaller copy with
+    # fit_size.py only when Drive's upload keeps failing (SKILL.md step 9); --max-mb fits it here instead
+    size_fit = None
+    (rdir / "video_full.mp4").unlink(missing_ok=True)   # a full-size copy from an earlier render is stale now
+    if a.max_mb:
+        import fit_size
+        size_fit = fit_size.fit(final, a.max_mb, rdir / "video_full.mp4")
 
     # checks
     p = probe(final)
@@ -1248,7 +1251,7 @@ def cli():
     ap.add_argument("--intro", default="on", choices=["on", "off"])
     ap.add_argument("--chapters", default="on", choices=["on", "off"])
     ap.add_argument("--no-qc", action="store_true")
-    ap.add_argument("--max-mb", type=int, default=None, help="largest final file (default fit_size.MAX_MB)")
+    ap.add_argument("--max-mb", type=int, default=None, help="fit the final file under this size (default: keep full quality)")
     return main(ap.parse_args())
 
 

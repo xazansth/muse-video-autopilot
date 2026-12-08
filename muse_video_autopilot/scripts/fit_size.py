@@ -5,13 +5,14 @@
 
 Found live: Muse's Drive tool sends a file in one unchunked request (no resumable upload). Across V0011-V0016:
 about 1.8 GB always failed, about 1.17 GB was a coin toss (V0013 failed 13 times), 770-800 MB went through
-first time, every time. A video over --max-mb is encoded again at the bitrate that fits it (1080p kept, audio
+first time, every time (a 1.9 GB file did get through once: the failures are a long single upload breaking,
+so the bigger the file the worse its odds). A video over --max-mb is encoded again at the bitrate that fits it (1080p kept, audio
 copied untouched), checked for length and size, and replaces out/video.mp4. The full-size file is kept as
 render/video_full.mp4 until the job folder is cleaned. When the bitrate that fits is low (a long video), HEVC
 is used if this ffmpeg has it: about the same picture at half the bitrate of H.264, and YouTube takes it.
 
-render.py calls this itself. Run it by hand on a video rendered before, or with --max-mb 550 when an upload
-of a 750 MB video still fails.
+The upload step (SKILL.md step 9) tries the full-quality file first and runs this only when Drive's upload of
+it keeps failing; then --max-mb 550 if a 750 MB upload fails too (it starts again from the original).
 """
 import argparse
 import json
@@ -58,20 +59,24 @@ def encode(src, dst, kbps, codec):
 def fit(video, max_mb=MAX_MB, keep=None):
     """encode `video` again when it is over max_mb; returns what happened (the file is replaced in place)"""
     video = Path(video)
+    keep = Path(keep) if keep else video.parent.parent / "render" / "video_full.mp4"
     size = video.stat().st_size / 1e6
     if size <= max_mb:
         return {"changed": False, "size_mb": round(size, 1), "max_mb": max_mb}
-    p = probe(video)
+    # a second, smaller fit (550 after 750) starts again from the full-quality original, never from a fit
+    src = keep if keep.exists() and keep.stat().st_size > video.stat().st_size else video
+    src_mb = src.stat().st_size / 1e6
+    p = probe(src)
     dur = p["duration"]
     # MB -> kbit/s over the whole length; 6% kept back for the container and the bitrate's swing around its target
-    kbps = int(max_mb * 8000 * 0.94 / dur - audio_kbps(video))
+    kbps = int(max_mb * 8000 * 0.94 / dur - audio_kbps(src))
     if kbps < 300:
         raise StepError("fit_size", f"{dur / 60:.0f} min cannot fit in {max_mb} MB", retry=False)
     codec = "hevc" if kbps < HEVC_BELOW and has_encoder("libx265") else "h264"
     tmp = video.with_name(video.stem + "_fit.mp4")
     log(f"fit_size: {size:.0f} MB over {max_mb} MB - {codec} at {kbps} kbit/s")
     for attempt in range(2):
-        encode(video, tmp, kbps, codec)
+        encode(src, tmp, kbps, codec)
         got = tmp.stat().st_size / 1e6
         if got <= max_mb:
             break
@@ -85,11 +90,11 @@ def fit(video, max_mb=MAX_MB, keep=None):
         tmp.unlink(missing_ok=True)
         raise StepError("fit_size", f"the smaller file is wrong: {q['duration']:.1f} s {q['width']}x{q['height']}, "
                                     f"expected {dur:.1f} s {p['width']}x{p['height']}")
-    keep = Path(keep) if keep else video.parent.parent / "render" / "video_full.mp4"
     keep.parent.mkdir(parents=True, exist_ok=True)
-    os.replace(video, keep)
+    if src == video:
+        os.replace(video, keep)     # the original is kept for a later, smaller fit
     os.replace(tmp, video)
-    res = {"changed": True, "from_mb": round(size, 1), "size_mb": round(got, 1), "max_mb": max_mb,
+    res = {"changed": True, "from_mb": round(src_mb, 1), "size_mb": round(got, 1), "max_mb": max_mb,
            "codec": codec, "video_kbps": kbps, "full_size_kept": str(keep)}
     if kbps < (LOW_KBPS if codec == "hevc" else HEVC_BELOW * 0.6):
         res["warning"] = f"{kbps} kbit/s {codec}: the picture will be softer than usual (a long video in {max_mb} MB)"
