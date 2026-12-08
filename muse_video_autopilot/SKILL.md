@@ -75,8 +75,9 @@ Reference files: read them when you reach their step.
 5. Read all four tabs and map columns by header name. **Every write goes by that map too**: Status, Step, Error, results and any row you add are placed in the column whose header matches, never by position or by the order in sheet_schema.json (V0010: a row written in schema order shifted five values three columns left and Step wrote into Error). After adding or rewriting a row, read it back and check each value sits under its header. Validate Settings: `voice_id` prefix (a bare 20-character ElevenLabs ID is fine: `ai33.py` adds `elevenlabs_` and preflight returns the full ID; write it back only to the cell it came from: a row's `Voice ID` stays in that row and never replaces `Settings.voice_id`), `default_style` exists, numbers are numbers. Bad values fall back to the defaults in sheet_schema.json, and each one is logged.
 6. `netcheck.py --quick` (20 s, nobody needs to click): its `blocked_sites` go to the Dashboard's `Needs you` as "approve <sites>: say 'run netcheck' while you're here", and fetch_media.py leaves those search sources out of this run from the start (so no card sits unanswered at night). It never stops the run; only a blocked essential site (ai33.pro, googleapis) is a problem, and then the step that needs it fails as usual.
 7. `selftest.py`: if it fails, log the reason, write it to the Dashboard ("stopped: …"), clear the lock, and stop.
-8. If `sfx_source` = `ai33` and `$WORK/sfx_ai33/` has fewer than 12 sounds, run `ai33.py sfx-library` once.
-9. **Dashboard:** fill the `Dashboard` tab (format in sheet_schema.json): run status, queue, counts, what needs the user, recent problems, version, credits. If the selftest reports `stock_keys` empty, `Needs you` says: "add your free Pexels and Pixabay keys (say 'set up the Pexels and Pixabay keys'): without them videos use photos only", and every row's `visuals` log line repeats it.
+8. **Relay check** (any row `RUNNING` with `Step` = `upload: waiting for PC relay`): see "Relay check" below.
+9. If `sfx_source` = `ai33` and `$WORK/sfx_ai33/` has fewer than 12 sounds, run `ai33.py sfx-library` once.
+10. **Dashboard:** fill the `Dashboard` tab (format in sheet_schema.json): run status, queue, counts, what needs the user, recent problems, version, credits. If the selftest reports `stock_keys` empty, `Needs you` says: "add your free Pexels and Pixabay keys (say 'set up the Pexels and Pixabay keys'): without them videos use photos only", and every row's `visuals` log line repeats it.
 
 ### R2. Pick rows
 Apply the status rules (sheet-schema.md). Give every picked row an `ID` if it has none. Go in sheet order. Start a row only if its estimated time (pipeline.md "Time") fits in what is left of this run and fewer than `max_videos_per_run` have been done. Other rows wait for the next run.
@@ -100,7 +101,23 @@ Resolve per row (row value → Settings default): style (one style, `documentary
    3. still failing: `fit_size.py --job <dir> --max-mb 550` (made again from the original), 2 tries.
    4. still failing: `ERROR` with the exact error, job folder kept (the next run starts at 1 again).
    Log every try (size, how long, result) and write the uploaded size in `Notes` when it wasn't the full one (e.g. "uploaded 750 MB HEVC fit of 1.8 GB"). Upload the 4 small files first: they always go through.
+
+   **PC relay route** (instead of 1-3 above) when `Settings.pc_relay` = `on`, `out/video.mp4` is over 1000 MB, and `<output_folder>/_pc_relay_alive.json` exists with `t` less than 6 hours old (the user's PC is on; without it, use 1-3 and log "PC relay off: shrinking"):
+   1. `relay_parts.py --job <dir>` → exact 500 MB pieces in `out/relay/` plus `relay.json` (sizes and SHA-256). No re-encode.
+   2. In the video's Drive folder, make a subfolder `_relay`. Upload the pieces one at a time in `upload_order`, each read back to its exact size, 3 tries each (a 500 MB piece goes through like the 770 MB files did). Upload `relay.json` **last**, only after every piece is there: the PC starts when it sees it.
+   3. `Status` stays `RUNNING`, `Step` = `upload: waiting for PC relay`, `Notes` += "full <size> MB video: pieces uploaded, the PC joins them", Log it. Delete the local `out/relay/video.mp4.part*` (keep `relay.json` and `out/video.mp4`). Go on with the next row; the relay check finishes this one.
+   A piece that fails 3 times → use 1-3 above instead (log why).
+
 10. **done**: `Status`=`DONE`, clear `Step`/`Error`, fill `Video Link`, `Folder Link`, `Script File`, `Duration` (mm:ss), `Updated At`. Delete `media/`, `render/` and `candidates/` in the job folder (keep the rest 7 days).
+
+### Relay check
+For each row `RUNNING` with `Step` = `upload: waiting for PC relay` (at the start of every run, and at the end, see R5):
+- List the video's Drive folder. A `video.mp4` whose size equals `relay.json`'s `size` → the PC has joined it: do step 10 (**done**) with that file's link as `Video Link`, Log "PC relay: full <size> MB video in Drive".
+- `_relay/relay_done.json` but no matching `video.mp4` yet → Drive for desktop is still uploading it: leave it.
+- Still nothing after 24 hours (`Updated At`), or `_pc_relay_alive.json` is more than 6 hours old → give up waiting: upload `_relay/relay_cancelled.json` (`{"reason": ...}`; the PC then leaves those pieces alone), then do upload steps 1-3 above with the local `out/video.mp4`, and write "PC relay timed out: uploaded <size> MB" in `Notes`. If the job folder is gone (the computer was reset), `ERROR` "PC relay timed out and the local video is gone: set REDO".
+- `_relay/relay_error.json` (the PC found a damaged piece or ran out of space; its `error` says which) → give up waiting at once, as in the line above, and put the error in `Notes`.
+- While waiting, don't change `Updated At` (the 24 hours count from it) and don't log anything unless something changed.
+The pieces stay in `_relay` (Muse never deletes in Drive): the user can delete that folder, or set `delete_parts_after_join` on the PC.
 
 ### R4. On a failed step
 - `Status`=`ERROR`, `Step`, `Error`=<the script's `error`, or your exact reason>, `Attempts`+=1, `Updated At`, plus a Log line.
@@ -111,6 +128,7 @@ Resolve per row (row value → Settings default): style (one style, `documentary
 ### R5. End
 - `Settings.last_run` = `<ISO time>: <n> done, <n> errors, <n> left`.
 - Dashboard: `Run status` = idle, final counts, queue for the next run, `Needs you`, `Recent problems` (each with what was done about it).
+- If a row went to `upload: waiting for PC relay` in this run: run the Relay check every 5 minutes for up to 45 minutes (the PC joins every 15 minutes, then Drive for desktop uploads), so the row is usually DONE before the run ends. Then stop waiting: the next run checks again.
 - **Always** clear `run_lock`, even after an error.
 - If anything is `ERROR`/`FAILED`, an update was rolled back, or AI33 credits are low, send the user one short message. Otherwise send no message.
 

@@ -267,6 +267,11 @@
           "spending cap for ai33_image"
         ],
         [
+          "pc_relay",
+          "off",
+          "on: a video over 1 GB goes to Drive in 500 MB pieces and your always-on PC joins them back into the full video (pc_relay folder on GitHub; needs Google Drive for desktop signed in to this sheet's account) | off: big videos are shrunk to fit"
+        ],
+        [
           "auto_update",
           "on",
           "on: each run installs the newest skill from GitHub (rolls back if its selftest fails)"
