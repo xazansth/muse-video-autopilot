@@ -36,6 +36,7 @@ One Google Sheet controls everything. **`sheet_schema.json` is the exact definit
 ### Status rules
 - **Picked up by a run:** blank, `NEW`, `REDO`, `ERROR` with Attempts < 3, and `RUNNING` with `Updated At` older than 26 hours (a run that died).
 - **Never touched:** `DONE`, `FAILED`, `SKIP`, and `RUNNING` updated within 26 hours.
+- **Waiting for the PC relay:** `RUNNING` with `Step` = `upload: waiting for PC relay`. Never made again; every run only checks whether the PC has put the full video in its folder (SKILL.md "Relay check"), and after 24 hours (or when the PC has been off for 6 hours) it uploads a smaller copy instead.
 - `REDO`: make the video again from scratch (job folder cleared, Attempts reset).
 - `ERROR` → `FAILED` after the 3rd failed attempt, or straight away for an input problem. Fix the cause, then set `REDO`.
 
@@ -46,6 +47,7 @@ Every key, its default and its meaning are in `sheet_schema.json`. The main ones
 - **Sound:** `music_folder`, `music_volume_db`, `sfx_source` (`ai33` or `builtin`), `sfx_volume_db` (default -6), `sfx_density` (`low` default, `medium`, `high`)
 - **Editing:** `intro_card`, `chapter_cards`, `footage_ranking`, `candidates_per_shot`
 - **Limits:** `max_videos_per_run`, `ai_images_max_per_video`
+- **Big videos:** `pc_relay` (`off` default; `on` = videos over 1 GB are uploaded in pieces and joined back to full size by your always-on PC, see `pc_relay/README.md` on GitHub)
 - **Script:** `language`, `channel_notes`
 - **Upkeep:** `auto_update`, `update_channel` (`stable`: only versions proven by a real test video; `main`: the newest, untested work)
 - **Managed by Muse, don't edit:** `run_lock`, `last_run`, `render_speed`, `skill_version`, `schema_version`
