@@ -194,6 +194,11 @@ def live(checks):
     if creds.available("custom.pixabay"):
         check("pixabay", lambda: http("https://pixabay.com/api/?q=ocean&per_page=3", "pixabay",
                                       auth="custom.pixabay").get("totalHits"), checks, required=False)
+        if not checks["pixabay"]["ok"] and "API key" in checks["pixabay"].get("error", ""):
+            # found live: the key worked from the skill's own setup, then failed with "Invalid or missing API
+            # key" after it was re-entered through a generic Pixabay card (the key must go in the URL as ?key=)
+            checks["pixabay"]["fix"] = ("re-create the Secure Vault connector custom.pixabay as the skill's setup "
+                                        "does: host pixabay.com, key sent as the query parameter 'key' (not a header)")
     else:
         checks["pixabay"] = {"ok": False, "required": False, "error": "no key (optional)"}
     def motion_check():   # optional: map / chart / timeline graphics (Node + headless Chrome); videos render without it
@@ -217,6 +222,9 @@ def main():
     checks = {}
     check("tools", tools, checks)
     check("styles", styles, checks)
+    check("music_gen", lambda: __import__("numpy").__version__, checks, required=False)   # the free music fallback
+    check("hevc", lambda: __import__("fit_size").has_encoder("libx265") or "absent: long videos fit in H.264",
+          checks, required=False)
     if checks["tools"]["ok"] and checks["styles"]["ok"]:
         check("render", test_render, checks)
         check("text_effects", text_effects, checks)

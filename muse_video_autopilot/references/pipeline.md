@@ -138,7 +138,7 @@ When `footage_ranking` = `off`, run only `--mode auto`.
 - `fetch` with failed shots: up to 15% of shots are filled by repeating a neighbour's picture. Beyond that, rewrite those scenes' queries, rebuild the timeline and fetch again (max 2 times).
 
 ## Render flags (from the row and Settings)
-`render.py --job <dir> --style <style> --title "<Title>" --music <music.mp3|none> [--music-db <music_volume_db>] --sfx <on|off> --sfx-source <ai33|builtin> --sfx-volume-db <sfx_volume_db> --sfx-density <sfx_density> --captions <style|none|keywords|kinetic|full> --intro <intro_card> --chapters <chapter_cards> [--max-mb 1900]`
+`render.py --job <dir> --style <style> --title "<Title>" --music <music.mp3|none> [--music-db <music_volume_db>] --sfx <on|off> --sfx-source <ai33|builtin> --sfx-volume-db <sfx_volume_db> --sfx-density <sfx_density> --captions <style|none|keywords|kinetic|full> --intro <intro_card> --chapters <chapter_cards>`
 
 The renderer adds, by itself:
 - **Transitions**, picked per cut from the style's mix: cut, fade, flash, whip, zoom punch, glitch, light leak, film burn.
@@ -166,8 +166,10 @@ Never download from YouTube or re-upload other creators' videos.
 - `drive_folder`: list the audio files in `music_folder`, pick one at random (not the previous video's if possible), and download it as `<job>/music.mp3`. For a video of 5 minutes or more with chapters, also pick a second, different track as `<job>/music2.mp3`.
 - Two tracks: pass `--music music.mp3,music2.mp3`. The second takes over at the chapter nearest the middle, with a 2.5 s crossfade. Every track is levelled 20 dB under the voice (measured with `ebur128`), unless `music_volume_db` is set; the render report lists `music_levels_db`.
 - `ai33` and a long video: make a second track with another mood from `variety.music_moods` only if credits allow; one track is fine.
-- `muse`: Muse's own music tool if it has one → `<job>/music.mp3`. If it has none, use `none` and log it.
-- `none`: voice + sound effects only.
+- `muse`: Muse's own music tool if it has one → `<job>/music.mp3`. Muse has none today (every run so far logged "no music tool"), so `muse` means: `drive_folder` when `music_folder` holds audio files, else `ai33`, else `generated`. Log which one was used.
+- `generated`: `music_gen.py --job <dir>` writes `<job>/music.mp3`: a soft underscore built in Python (pad, bass, plucked arpeggio, a pulse for some moods) from the video's `music_mood`, no service, no internet, about 90 s for 30 minutes. For a second track: `music_gen.py --job <dir> --mood <another 0-4> --out music2.mp3`.
+- **A row that asks for music never comes out silent.** When its source fails (the folder is empty or unreachable, AI33 errors or has no credits), fall through: `drive_folder` → `ai33` → `generated`; `ai33` → `generated`. Log the fallback and the reason.
+- `none`: voice + sound effects only (only when the row or `default_music` says `none`).
 
 ## Quality report (v6)
 `qc.py --job <dir>` after the review, before upload. It measures: plain shots over the pacing cap and the minute with

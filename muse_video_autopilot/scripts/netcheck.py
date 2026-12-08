@@ -1,21 +1,33 @@
-"""Touch every website the skill uses, once, so Muse's network approvals happen at setup.
+"""Touch every website the skill uses so Muse's network approvals happen while the user is there.
 
-  python3 netcheck.py            -> {"ok": true|false, "reachable": [...], "blocked": [...]}
+  python3 netcheck.py [--wait 300]   -> {"ok": true|false, "reachable": N, "blocked": [...]}
+  python3 netcheck.py --quick        -> the same in about 20 s, for the start of a scheduled run
 
-Muse asks the user to approve each new website a program contacts (the card "Allow Muse to share
-information with <site>?"). The Browser settings do not cover this. A scheduled run has nobody to
-click it and waits. Run this during Setup while the user is there: each new site shows its card,
-the user picks "Always allow this site" (it covers the site and its subdomains), and every later run
-goes through. Any HTTP answer, even an error page, means the site is reachable; only a failed
-connection counts as blocked.
+Muse asks the user to approve each new website a program contacts (the card "Share info with <site>").
+The Browser settings do not cover this. A scheduled run has nobody to click it, the card times out and
+the site is lost for that run. So Setup and every update made with the user present run this, and the
+user picks "Always allow this site" on each card (it covers the site and its subdomains).
+
+v6.0.3: every site is touched at the same time, so all the cards appear together, and each one is tried
+again until --wait seconds have passed (found live: one site at a time with a 20 s limit gave up on a card
+before the user had reached it, and the approval never happened). Any HTTP answer, even an error page,
+means the site is reachable; only a failed connection counts as blocked.
+
+Writes $WORK/netcheck.json ({"t", "blocked_sites"}): fetch_media.py leaves a blocked search site out of
+the run from the start instead of raising a card at night that nobody answers.
 """
+import argparse
 import sys
+import time
 import urllib.error
+from concurrent.futures import ThreadPoolExecutor
 import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import SSL_CTX, USER_AGENT, main_wrap  # noqa: E402
+from common import SSL_CTX, USER_AGENT, main_wrap, write_json  # noqa: E402
+
+WORK = Path.home() / "workspace" / "video-autopilot"
 
 # (site to allow, a URL on it that answers quickly, what it is for)
 SITES = [
@@ -45,10 +57,10 @@ SITES = [
 ]
 
 
-def touch(url):
+def touch(url, timeout=20):
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT}, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=20, context=SSL_CTX) as r:
+        with urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX) as r:
             return True, f"HTTP {r.status}"
     except urllib.error.HTTPError as e:   # the site answered: reachable
         return True, f"HTTP {e.code}"
@@ -56,12 +68,35 @@ def touch(url):
         return False, f"{type(e).__name__}: {str(e)[:120]}"
 
 
+def until_reachable(url, wait, per_try):
+    """touch a URL again and again until it answers or `wait` seconds are over (the user may still be
+    reaching its card)"""
+    end = time.time() + wait
+    while True:
+        ok, how = touch(url, per_try)
+        if ok or time.time() + 5 > end:
+            return ok, how
+        time.sleep(5)
+
+
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--wait", type=int, default=300, help="seconds to keep retrying a site whose card is waiting")
+    ap.add_argument("--quick", action="store_true", help="one short try per site (scheduled runs)")
+    ap.add_argument("--work", default=str(WORK))
+    a = ap.parse_args()
+    wait, per_try = (0, 15) if a.quick else (a.wait, 60)
+    with ThreadPoolExecutor(max_workers=len(SITES)) as ex:   # all at once: every card shows together
+        results = list(ex.map(lambda x: until_reachable(x[1], wait, per_try), SITES))
     reachable, blocked = [], []
-    for site, url, what in SITES:
-        ok, how = touch(url)
+    for (site, url, what), (ok, how) in zip(SITES, results):
         (reachable if ok else blocked).append({"site": site, "url": url, "for": what, "result": how})
-    res = {"reachable": len(reachable), "blocked": blocked,
+    blocked_sites = sorted({b["site"] for b in blocked})
+    try:
+        write_json(Path(a.work) / "netcheck.json", {"t": time.time(), "blocked_sites": blocked_sites})
+    except OSError:
+        pass
+    res = {"reachable": len(reachable), "blocked": blocked, "blocked_sites": blocked_sites,
            "sites_to_always_allow": sorted({s for s, _, _ in SITES})}
     if blocked:
         res["next"] = "approve each blocked site ('Always allow this site'), then run netcheck.py again"
